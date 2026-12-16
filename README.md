@@ -14,14 +14,23 @@ Todas las llamadas requieren Authorization Bearer. La respuesta incluye schema 1
 
 Pruebas de almacenamiento y transiciones con `python3 -m unittest -v` desde este repositorio. La búsqueda recorre las filas actuales. No hay paginación ni detección de equivalencia entre propuestas. Si se interrumpe un envío, comprueba la bandeja antes de repetirlo.
 
+## Catálogo y vínculos · v2
+
+[Contrato, límites y ejemplos JSON](CONTRACT.md). El catálogo se publica desde la web de revisión. Una decisión confirmada de v1 se puede usar como extremo sin copiar su cuerpo. Las altas de fichas y vínculos pasan por una revisión independiente. Las consultas de v1 siguen limitadas a decisiones.
+
+Instala las dependencias del servicio antes de arrancarlo. Ejecuta `python3 -B -m unittest -v` desde este repositorio para probar el almacenamiento y los ejemplos del contrato. Usa una base desechable o una copia sin datos sensibles. Mantén una copia de seguridad con el servidor detenido antes de abrir datos previos.
+
 ## Probar el recorrido completo
 
-Prototipo para un único usuario local de confianza. Usa Python 3.11 o posterior en Linux o macOS. El servicio y el cliente usan la biblioteca estándar. Desde un directorio de trabajo nuevo, deja estos tres repositorios como hermanos.
+Prototipo para un único usuario local de confianza. Usa Python 3.11 o posterior en Linux o macOS. La terminal usa la biblioteca estándar. El servicio utiliza jsonschema en un entorno virtual. Desde un directorio de trabajo nuevo, deja estos tres repositorios como hermanos. Los comandos usan las ramas de prueba. Tras su integración se puede omitir la opción de rama en los tres repositorios.
 
 ```sh
-git clone https://github.com/ivan-llorente/agentic-sdlc.git
-git clone https://github.com/ivan-llorente/agentic-sdlc-brain.git
-git clone https://github.com/ivan-llorente/agentic-sdlc-ui.git
+git clone --branch codex/catalogo-v2 https://github.com/ivan-llorente/agentic-sdlc.git
+git clone --branch codex/catalogo-v2 https://github.com/ivan-llorente/agentic-sdlc-brain.git
+git clone --branch codex/catalogo-v2 https://github.com/ivan-llorente/agentic-sdlc-ui.git
+python3 -m venv .venv
+. .venv/bin/activate
+python3 -m pip install -r agentic-sdlc-brain/requirements.txt
 python3 agentic-sdlc-brain/server.py --project laboratorio --data ./datos-lab
 ```
 

@@ -9,8 +9,18 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 from memory import Memory, Conflict
+from knowledge import Knowledge, Missing
+
+
+def unique_fields(pairs):
+    result = dict(pairs)
+    if len(result) != len(pairs):
+        raise ValueError("duplicate key")
+    return result
+
 
 ASSETS = {"/": ("index.html", "text/html"), "/app.js": ("app.js", "text/javascript"),
+          "/knowledge.js": ("knowledge.js", "text/javascript"),
           "/app.css": ("app.css", "text/css")}
 
 
@@ -50,9 +60,22 @@ class Handler(BaseHTTPRequestHandler):
             length = int(self.headers.get("Content-Length", "0"))
             if not 0 < length <= 65536 or self.headers.get_content_type() != "application/json":
                 return self.reply(400, {"error": "body"})
-            payload = json.loads(self.rfile.read(length).decode())
+            payload = json.loads(self.rfile.read(length).decode(), object_pairs_hook=unique_fields)
             if not isinstance(payload, dict):
                 raise ValueError()
+        if path.path.startswith("/v2/"):
+            operation = path.path[4:]
+            store = self.server.knowledge
+            if get:
+                params = parse_qs(path.query, strict_parsing=True, keep_blank_values=True)
+                if any(len(values) != 1 for values in params.values()):
+                    raise ValueError("duplicate parameter")
+                result = store.read(operation, {k: v[0] for k, v in params.items()}, reviewer)
+            elif not path.query:
+                result = store.write(operation, payload, reviewer)
+            else:
+                raise ValueError("query")
+            return self.reply(200, {"schema": 2, "project": memory.project, **result})
         if path.path == "/v1/decisions":
             if get:
                 query = parse_qs(path.query)
@@ -72,6 +95,10 @@ class Handler(BaseHTTPRequestHandler):
     def handle_api(self):
         try:
             self.serve()
+        except PermissionError:
+            self.reply(403, {"error": "reviewer"})
+        except Missing:
+            self.reply(404, {"error": "not found"})
         except Conflict:
             self.reply(409, {"error": "stale or invalid transition"})
         except (ValueError, KeyError, TypeError, RecursionError):
@@ -94,11 +121,12 @@ def main():
     if args.data.stat().st_mode & 0o077:
         parser.error("Use a private directory with mode 0700")
     for filename, _ in ASSETS.values():
-        if not (args.ui / filename).is_file():
+        if filename != "knowledge.js" and not (args.ui / filename).is_file():
             parser.error("Missing UI files, check --ui")
     memory = Memory(args.data / "memory.sqlite3", args.project)
     with ThreadingHTTPServer(("127.0.0.1", args.port), Handler) as http:
         http.memory, http.ui = memory, args.ui
+        http.knowledge = Knowledge(memory)
         http.client, http.reviewer = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
         config = {"project": args.project, "token": http.client, "port": http.server_port}
         temp = args.data / (secrets.token_hex(8) + ".tmp")

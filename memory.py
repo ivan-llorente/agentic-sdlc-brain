@@ -58,6 +58,9 @@ class Memory:
         db = sqlite3.connect(self.path)
         db.row_factory = sqlite3.Row
         db.execute("PRAGMA foreign_keys=ON")
+        if db.execute("PRAGMA foreign_keys").fetchone()[0] != 1:
+            db.close()
+            raise sqlite3.DatabaseError("Foreign keys required")
         return db
 
     def propose(self, data, channel):
