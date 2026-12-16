@@ -1,0 +1,37 @@
+# Agentic SDLC · Servicio de memoria
+
+Servicio local HTTP con SQLite para proyectos pequeños. Conserva el texto recibido y un historial de estados por UUID. El contenido original es inmutable desde la API. Para corregirlo, retira o descarta y crea otra propuesta. La revisión identifica el estado, no una edición del cuerpo.
+
+## Contrato JSON v1
+
+Todas las llamadas requieren Authorization Bearer. La respuesta incluye schema 1 y project. Se rota el acceso en cada arranque. El enlace de revisión es una credencial con capacidad para decidir, no una prueba de identidad. El permiso de cliente solo permite consultar confirmadas y proponer. No se conectan modelos ni se crean normas.
+
+| Operación | Entrada | Resultado |
+|---|---|---|
+| POST /v1/decisions | title, body, source, kind (MD, ADR o PDR) | id, revision 1, state pending |
+| GET /v1/decisions?q=texto | state confirmed por defecto o pending para revisión | items con contenido, origen, estado y revisión |
+| POST /v1/review | id, revision, state | Solo revisión local. pending pasa a confirmed o dismissed. confirmed puede pasar a withdrawn. Una transición inválida o desactualizada devuelve 409. |
+
+Pruebas de almacenamiento y transiciones con `python3 -m unittest -v` desde este repositorio. La búsqueda recorre las filas actuales. No hay paginación ni detección de equivalencia entre propuestas. Si se interrumpe un envío, comprueba la bandeja antes de repetirlo.
+
+## Probar el recorrido completo
+
+Prototipo para un único usuario local de confianza. Usa Python 3.11 o posterior en Linux o macOS. El servicio y el cliente usan la biblioteca estándar. Desde un directorio de trabajo nuevo, deja estos tres repositorios como hermanos.
+
+```sh
+git clone https://github.com/ivan-llorente/agentic-sdlc.git
+git clone https://github.com/ivan-llorente/agentic-sdlc-brain.git
+git clone https://github.com/ivan-llorente/agentic-sdlc-ui.git
+python3 agentic-sdlc-brain/server.py --project laboratorio --data ./datos-lab
+```
+
+Abre en tu navegador local la URL privada impresa por el servicio. Solo se escucha en 127.0.0.1. Usa «Nueva propuesta» en la web o ejecuta este ejemplo ficticio en otra terminal desde el mismo directorio padre.
+
+```sh
+python3 agentic-sdlc/recall.py --data ./datos-lab propose --title 'Conservar referencia' --body 'El importador Norte la usa hasta migrar a v2.' --source 'Contrato CSV v1 §3'
+python3 agentic-sdlc/recall.py --data ./datos-lab find referencia
+```
+
+La primera consulta devuelve una lista vacía. En «Por revisar», actualiza, lee la propuesta y confirma. Repite la consulta desde otra terminal. Reinicia el servidor con el mismo directorio y repite. Para retirar el registro usa «Confirmadas» y «Retirar». La consulta siguiente debe quedar vacía. Al reiniciar cambia la URL de revisión.
+
+Usa un directorio privado nuevo por proyecto fuera de los repositorios. No compartas la URL, el historial de consola, la base ni client.json. Las credenciales de sesión son locales. No hay aislamiento frente a otros procesos con tu cuenta, acreditación individual, cifrado en disco ni autorización empresarial. No expongas el puerto ni uses datos sensibles. Retirar excluye de consultas futuras y conserva el historial local. No borra copias ya leídas. Confirmar una decisión no crea una norma.

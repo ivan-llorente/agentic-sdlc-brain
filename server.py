@@ -1,0 +1,115 @@
+"""Local pilot only. Never expose this HTTP server to the network."""
+import argparse
+import json
+import os
+import secrets
+import sqlite3
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
+
+from memory import Memory, Conflict
+
+ASSETS = {"/": ("index.html", "text/html"), "/app.js": ("app.js", "text/javascript"),
+          "/app.css": ("app.css", "text/css")}
+
+
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        pass  # Keep queries out of access logs.
+
+    def reply(self, status, data, mime="application/json"):
+        if not isinstance(data, bytes):
+            data = json.dumps(data, ensure_ascii=False).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", mime + "; charset=utf-8")
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Content-Security-Policy",
+                         "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
+        self.end_headers()
+        self.wfile.write(data)
+
+    def serve(self):
+        host = f"127.0.0.1:{self.server.server_port}"
+        if self.headers.get("Host") != host or self.headers.get("Origin", "http://" + host) != "http://" + host:
+            return self.reply(403, {"error": "origin"})
+        path = urlsplit(self.path)
+        get = self.command == "GET"
+        if get and path.path in ASSETS:
+            filename, mime = ASSETS[path.path]
+            return self.reply(200, (self.server.ui / filename).read_bytes(), mime)
+        auth = self.headers.get("Authorization", "").encode("latin1")
+        reviewer = secrets.compare_digest(auth, b"Bearer " + self.server.reviewer.encode())
+        if not reviewer and not secrets.compare_digest(auth, b"Bearer " + self.server.client.encode()):
+            return self.reply(401, {"error": "authorization"})
+        memory = self.server.memory
+        if not get:
+            length = int(self.headers.get("Content-Length", "0"))
+            if not 0 < length <= 65536 or self.headers.get_content_type() != "application/json":
+                return self.reply(400, {"error": "body"})
+            payload = json.loads(self.rfile.read(length).decode())
+            if not isinstance(payload, dict):
+                raise ValueError()
+        if path.path == "/v1/decisions":
+            if get:
+                query = parse_qs(path.query)
+                pending = query.get("state", ["confirmed"])[0] == "pending"
+                if pending and not reviewer:
+                    return self.reply(403, {"error": "reviewer"})
+                items = list(memory.find(query.get("q", [""])[0], pending))
+                result = {"items": items}
+            else:
+                result = memory.propose(payload, "web" if reviewer else "cli")
+        elif path.path == "/v1/review" and not get and reviewer:
+            result = memory.review(payload)
+        else:
+            return self.reply(403, {"error": "route or privilege"})
+        self.reply(200, {"schema": 1, "project": memory.project, **result})
+
+    def handle_api(self):
+        try:
+            self.serve()
+        except Conflict:
+            self.reply(409, {"error": "stale or invalid transition"})
+        except (ValueError, KeyError, TypeError, RecursionError):
+            self.reply(400, {"error": "invalid fields"})
+        except (OSError, sqlite3.Error):
+            self.reply(503, {"error": "unavailable"})
+
+    do_GET = do_POST = handle_api
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--project", required=True)
+    parser.add_argument("--data", type=Path, required=True)
+    parser.add_argument("--port", type=int, default=8765)
+    parser.add_argument("--ui", type=Path, default=Path(__file__).resolve().parents[1] / "agentic-sdlc-ui")
+    args = parser.parse_args()
+    os.umask(0o077)
+    args.data.mkdir(parents=True, exist_ok=True, mode=0o700)
+    if args.data.stat().st_mode & 0o077:
+        parser.error("Use a private directory with mode 0700")
+    for filename, _ in ASSETS.values():
+        if not (args.ui / filename).is_file():
+            parser.error("Missing UI files, check --ui")
+    memory = Memory(args.data / "memory.sqlite3", args.project)
+    with ThreadingHTTPServer(("127.0.0.1", args.port), Handler) as http:
+        http.memory, http.ui = memory, args.ui
+        http.client, http.reviewer = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
+        config = {"project": args.project, "token": http.client, "port": http.server_port}
+        temp = args.data / (secrets.token_hex(8) + ".tmp")
+        temp.write_text(json.dumps(config), encoding="utf-8")
+        temp.replace(args.data / "client.json")
+        print(f"http://127.0.0.1:{http.server_port}/#{http.reviewer}", flush=True)
+        try:
+            http.serve_forever()
+        except KeyboardInterrupt:
+            pass
+
+
+if __name__ == "__main__":
+    main()
