@@ -21,6 +21,24 @@ class DecisionTest(unittest.TestCase):
     def change(self, state, rev=1):
         return self.store.review(dict(self.row, state=state, revision=rev))
 
+    def test_proposal_receipt(self):
+        payload = dict(self.data, request_id="example")
+        with ThreadPoolExecutor(4) as pool:
+            receipts = list(pool.map(lambda _: self.store.propose(payload, "cli"), range(4)))
+        self.assertEqual(len({r["id"] for r in receipts}), 1)
+        self.assertEqual(sum(r.get("replayed", False) for r in receipts), 3)
+        new = next(r for r in receipts if not r.get("replayed"))
+        self.store.review(dict(new, state="confirmed"))
+        replay = Memory(self.path, "sample").propose(payload, "cli")
+        self.assertEqual(replay, dict(new, replayed=True))
+        self.assertEqual(len(list(self.store.find())), 1)
+        with self.assertRaises(Conflict):
+            self.store.propose(dict(payload, body="Otra"), "cli")
+        self.assertNotEqual(self.store.propose(payload, "web")["id"], new["id"])
+        for bad in (None, "", " " * 7, "x" * 65, 123):
+            with self.assertRaises(ValueError):
+                self.store.propose(dict(payload, request_id=bad), "cli")
+
     def test_roundtrip(self):
         self.assertEqual(list(self.store.find()), [])
         self.change("confirmed")

@@ -1,4 +1,7 @@
 """One local workspace. Content is immutable, review events are append-only."""
+import hashlib
+import json
+import re
 import sqlite3
 import unicodedata
 from contextlib import closing
@@ -40,6 +43,9 @@ class Memory:
                 CREATE TABLE IF NOT EXISTS record(
                     id TEXT PRIMARY KEY, kind TEXT, title TEXT, body TEXT, source TEXT,
                     created TEXT, channel TEXT);
+                CREATE TABLE IF NOT EXISTS proposal_receipt(
+                    channel TEXT, request_id TEXT, digest TEXT NOT NULL, id TEXT REFERENCES record(id),
+                    PRIMARY KEY(channel, request_id));
                 CREATE TABLE IF NOT EXISTS review(
                     id TEXT REFERENCES record(id), revision INTEGER,
                     state TEXT, changed TEXT, actor TEXT, PRIMARY KEY(id,revision));
@@ -64,14 +70,30 @@ class Memory:
         return db
 
     def propose(self, data, channel):
+        request = data.get("request_id")
+        if "request_id" in data:
+            if not isinstance(request, str) or not re.fullmatch(r"[a-zA-Z0-9_-]{1,64}", request):
+                raise ValueError("request")
+            data = {k: v for k, v in data.items() if k != "request_id"}
         if set(data) != {"title", "body", "kind", "source"} or data["kind"] not in KINDS:
             raise ValueError()
         key, created = str(uuid4()), now()
         with closing(self.connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            if request:
+                digest = hashlib.sha256(json.dumps(data, sort_keys=True).encode()).hexdigest()
+                prior = db.execute("SELECT digest,id FROM proposal_receipt WHERE channel=? AND request_id=?",
+                                   (channel, request)).fetchone()
+                if prior:
+                    if prior["digest"] != digest:
+                        raise Conflict()
+                    return {"id": prior["id"], "revision": 1, "state": "pending", "replayed": True}
             db.execute("INSERT INTO record VALUES (?,?,?,?,?,?,?)", (
                 key, data["kind"], field(data, "title", 140), field(data, "body", 6000),
                 field(data, "source", 300), created, channel))
             db.execute("INSERT INTO review VALUES (?,1,'pending',?,?)", (key, created, channel))
+            if request:
+                db.execute("INSERT INTO proposal_receipt VALUES (?,?,?,?)", (channel, request, digest, key))
         return {"id": key, "revision": 1, "state": "pending"}
 
     def review(self, data):

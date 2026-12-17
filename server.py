@@ -8,6 +8,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
+from task_context import context
 from memory import Memory, Conflict
 from knowledge import Knowledge, Missing
 
@@ -71,6 +72,8 @@ class Handler(BaseHTTPRequestHandler):
                 if any(len(values) != 1 for values in params.values()):
                     raise ValueError("duplicate parameter")
                 result = store.read(operation, {k: v[0] for k, v in params.items()}, reviewer)
+            elif operation == "context" and not path.query:
+                result = context(memory, payload, self.headers.get("X-Context-Snapshot"))
             elif not path.query:
                 result = store.write(operation, payload, reviewer)
             else:

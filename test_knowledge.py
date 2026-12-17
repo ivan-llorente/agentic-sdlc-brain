@@ -50,6 +50,95 @@ class KnowledgeTest(unittest.TestCase):
         return dict(version=2, request_id=uid(), type=self.rel, origin=self.origin,
                     target=self.target, source="Acta v1")
 
+    def packet(self, *subjects):
+        from task_context import context
+        data = {"subjects": list(subjects)}
+        preview = context(self.memory, data)
+        self.assertEqual(list(preview), ["snapshot"])
+        return context(self.memory, data, preview["snapshot"])["results"]
+
+    def test_scoped_resolution_and_no_substitution(self):
+        edge = self.connection()
+        other = self.confirm("items", dict(self.fact, request_id=uid(), values={self.prop: "GMT"}))
+        name = dict(type=self.kind, title=self.fact["title"])
+        exact = dict(name, values=self.fact["values"])
+        ambiguous, unlinked, missing = self.packet(name, exact, {"id": uid()})
+        self.assertEqual(ambiguous["status"], "ambiguous")
+        self.assertEqual({c["id"] for c in ambiguous["candidates"]}, {other["id"], self.target["id"]})
+        self.assertNotIn("links", ambiguous)
+        self.assertEqual(unlinked["status"], "no_visible_links")
+        self.assertEqual(missing, {"status": "unresolved"})
+        link = self.confirm("links", edge)
+        incoming, outgoing = self.packet(dict(type=self.kind, values=self.fact["values"]),
+                                         {"id": self.origin["id"]})
+        self.assertEqual(incoming["status"], "linked")
+        self.assertEqual(incoming["links"][0]["other"]["body"], "Razón")
+        self.assertEqual(outgoing["links"][0]["id"], link["id"])
+        self.assertEqual([x["links"][0]["direction"] for x in (incoming, outgoing)], ["in", "out"])
+        self.store.write("review", dict(link, version=2, request_id=uid(), state="withdrawn"), True)
+        self.assertTrue(all(x["status"] == "no_visible_links"
+                            for x in self.packet(exact, {"id": self.origin["id"]})))
+
+    def test_invalidate_context_during_handoff(self):
+        from task_context import context
+        self.confirm("links", self.connection())
+        data = dict(subjects=[{"id": self.origin["id"]}, {"id": self.target["id"]}])
+        stamp = context(self.memory, data)["snapshot"]
+        self.memory.review(dict(self.origin, state="withdrawn"))
+        with self.assertRaises(Conflict):
+            context(self.memory, data, stamp)
+        stale, retained = self.packet(*data["subjects"])
+        self.assertEqual(stale, {"status": "unresolved"})
+        self.assertEqual(retained["links"], [])
+        self.assertNotIn("Razón", json.dumps(retained, ensure_ascii=False))
+        self.assertFalse(list(self.memory.find("Razón")))
+
+    def test_concurrent_withdrawal_inside_read(self):
+        import task_context
+        from unittest.mock import patch
+        self.confirm("links", self.connection())
+        with closing(self.memory.connect()) as db:
+            db.execute("PRAGMA journal_mode=WAL")
+        data = dict(subjects=[{"id": self.origin["id"]}])
+        stamp = task_context.context(self.memory, data)["snapshot"]
+        original = task_context.resolve
+
+        def withdraw(*args):
+            result = original(*args)
+            self.store.write("review", dict(self.target, request_id=uid(), state="withdrawn", version=2), True)
+            return result
+
+        with patch.object(task_context, "resolve", withdraw), self.assertRaises(Conflict):
+            task_context.context(self.memory, data, stamp)
+        self.assertEqual(self.read(self.origin["id"])["links"], [])
+        with self.assertRaises(Missing):
+            self.read(self.target["id"])
+
+    def test_bad_selectors(self):
+        from task_context import context
+        for subjects in ([], [{}], [{"type": self.kind}], [{"id": uid(), "title": "wrong"}],
+                         [{"type": self.kind, "values": {self.prop: 1}}],
+                         [{"type": self.kind, "values": {"bogus": False}}],
+                         [{"id": uid()}] * 17):
+            with self.assertRaises((ValueError, KeyError)):
+                context(self.memory, {"subjects": subjects})
+
+    def test_replacement_is_explicit(self):
+        rel = dict(self.relation, target="decision", id=uid(), label="sustituye")
+        self.store.write("catalog", dict(self.patch, request_id=uid(), version=2,
+                                         concepts=[], relations=[rel]), True)
+        proposal = self.memory.propose(dict(kind="ADR", title="Cambio nuevo", body="Sustituye al anterior",
+                                             source="Documento v2"), "cli")
+        self.memory.review(dict(proposal, state="confirmed"))
+        edge = self.store.write("links", dict(version=3, request_id=uid(), type=rel["id"],
+                                origin=dict(id=proposal["id"], revision=2), target=self.origin,
+                                source="Acta v2"), False)
+        self.assertEqual(self.read(self.origin["id"])["links"], [])
+        self.store.write("review", dict(edge, version=3, request_id=uid(), state="confirmed"), True)
+        old, = self.packet({"id": self.origin["id"]})
+        self.assertEqual(old["links"][0]["other"]["id"], proposal["id"])
+        self.assertEqual(old["item"]["state"], "confirmed")
+
     def test_hot_load_history_and_old_decision(self):
         link = self.confirm("links", self.connection())
         old = self.read(self.origin["id"])

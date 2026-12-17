@@ -12,6 +12,8 @@ Todas las llamadas requieren Authorization Bearer. La respuesta incluye schema 1
 | GET /v1/decisions?q=texto | state confirmed por defecto o pending para revisión | items con contenido, origen, estado y revisión |
 | POST /v1/review | id, revision, state | Solo revisión local. pending pasa a confirmed o dismissed. confirmed puede pasar a withdrawn. Una transición inválida o desactualizada devuelve 409. |
 
+En propuestas v1 se admite un `request_id` opcional con el formato de v2. Usar una clave nueva por intención y repetirla solo con el mismo contenido y canal en esta base. El recibo se guarda en la misma transacción. Al repetir, se devuelve la identidad original con `replayed: true` y estado inicial, incluso si la propuesta ya fue revisada. Consultar el estado actual por separado. Otro cuerpo con la misma clave produce 409. Sin clave cada envío crea una identidad. Conciliar manualmente si se perdió la clave o el servidor es antiguo. No deduplicar por título.
+
 Pruebas de almacenamiento y transiciones con `python3 -m unittest -v` desde este repositorio. La búsqueda recorre las filas actuales. No hay paginación ni detección de equivalencia entre propuestas. Si se interrumpe un envío, comprueba la bandeja antes de repetirlo.
 
 ## Catálogo y vínculos · v2

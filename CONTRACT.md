@@ -12,10 +12,25 @@ Respuesta correcta HTTP 200 con `schema: 2`, `project` y los campos indicados. L
 | GET /v2/items?id=UUID | Ambos. Devuelve `item` y `links`. Cada vínculo indica `direction` (out/in), identificadores, revisiones, catálogo, fuente y ficha del otro extremo en `other`. |
 | POST /v2/items | Ambos. Propone una ficha con `type`, `title`, `values` y `source`. |
 | POST /v2/links | Ambos. Propone un vínculo con `type`, `origin`, `target` y `source`. Cada extremo es un objeto con `id` y `revision` confirmados. |
+| POST /v2/context | Ambos. Lectura desde objetos de la tarea en dos pasos. |
 | GET /v2/pending | Revisor. Devuelve las propuestas visibles de fichas y vínculos en `items`. |
 | POST /v2/review | Revisor. Envía `id`, `revision` y `state`. De pending a confirmed o dismissed. De confirmed a withdrawn. |
 
-Cada POST incluye `version` entera del catálogo observado y un `request_id` único de 1–64 caracteres ASCII (letras, cifras, guion o guion bajo). Reintentar una operación incierta con exactamente la misma clave y datos devuelve el recibo original para ese rol. Consultar de nuevo para conocer el estado vigente. Cada intento aceptado registra rol, clave, fecha y si fue repetido. El recibo no incluye contenido de la ficha. No se registran intentos denegados en esta versión. Una clave reutilizada con datos distintos o una versión obsoleta devuelve 409. Las propuestas y revisiones devuelven id, revision y state. La evidencia declarada se expresa en source (1–300 caracteres con versión o referencia) y no se verifica externamente.
+Cada POST de escritura v2 incluye `version` entera del catálogo observado y un `request_id` único de 1–64 caracteres ASCII (letras, cifras, guion o guion bajo). Reintentar una operación incierta con exactamente la misma clave y datos devuelve el recibo original para ese rol. Consultar de nuevo para conocer el estado vigente. Cada intento aceptado registra rol, clave, fecha y si fue repetido. El recibo no incluye contenido de la ficha. No se registran intentos denegados en esta versión. Una clave reutilizada con datos distintos o una versión obsoleta devuelve 409. Las propuestas y revisiones devuelven id, revision y state. La evidencia declarada se expresa en source (1–300 caracteres con versión o referencia) y no se verifica externamente.
+
+## Consultar el contexto de una tarea
+
+Ambos roles pueden leer con `POST /v2/context`. El cliente proyecta la tarea a entre 1 y 16 selectores de objetos en el proyecto activo. El servicio no necesita el enunciado ni guarda las consultas. Para el catálogo del ejemplo inferior se puede enviar este cuerpo.
+
+    {"subjects":[{"type":"window","values":{"zone":"UTC"}}]}
+
+Para cada selector usar solo `id`, o `type` con `title`, propiedades en `values` o ambos. Las condiciones se combinan por igualdad exacta, respetan los tipos del catálogo y permiten omitir campos requeridos al crear la ficha. Un valor desconocido no satisface una condición. No hay inferencia.
+
+1. Enviar el cuerpo sin cabecera de contexto. Verificar proyecto y esquema. Se devuelve únicamente una huella `snapshot` junto a esos metadatos.
+2. Repetir el mismo cuerpo con `X-Context-Snapshot` igual a la huella. Se recalculan ambos extremos y vínculos desde la vista confirmada. Si cambió el resultado o el catálogo, o se detectó una escritura concurrente durante la lectura, se devuelve 409 sin contenido. Descartar el contexto y empezar de nuevo. La huella no concede acceso.
+3. En éxito, `version` del catálogo, `depth` 1 y `results` en orden. Cada resultado indica `status`. En `linked` o `no_visible_links` incluye la ficha y los vínculos como en items. En `ambiguous` incluye candidatos visibles sin cuerpo ni conexiones. En `unresolved` solo el estado. Ninguno certifica cobertura completa. Revalidar si se aplaza el uso. Una retirada posterior al último control no borra lo entregado.
+
+La consulta hace dos lecturas del entorno visible. Para atributos inspecciona el conjunto del tipo. Evaluar coste, volumen y permisos antes de ampliar el piloto.
 
 ## Ejemplo de publicación sobre el catálogo inicial
 
