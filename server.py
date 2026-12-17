@@ -119,22 +119,26 @@ def main():
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--ui", type=Path, default=Path(__file__).resolve().parents[1] / "agentic-sdlc-ui")
     args = parser.parse_args()
+    serve_local(args.project, args.data, args.port, args.ui)
+
+
+def serve_local(project, data, port, ui):
     os.umask(0o077)
-    args.data.mkdir(parents=True, exist_ok=True, mode=0o700)
-    if args.data.stat().st_mode & 0o077:
-        parser.error("Use a private directory with mode 0700")
+    data.mkdir(parents=True, exist_ok=True, mode=0o700)
+    if data.stat().st_mode & 0o077:
+        raise SystemExit("Use a private directory with mode 0700")
     for filename, _ in ASSETS.values():
-        if filename != "knowledge.js" and not (args.ui / filename).is_file():
-            parser.error("Missing UI files, check --ui")
-    memory = Memory(args.data / "memory.sqlite3", args.project)
-    with ThreadingHTTPServer(("127.0.0.1", args.port), Handler) as http:
-        http.memory, http.ui = memory, args.ui
+        if filename != "knowledge.js" and not (ui / filename).is_file():
+            raise SystemExit("Missing UI files, check --ui")
+    memory = Memory(data / "memory.sqlite3", project)
+    with ThreadingHTTPServer(("127.0.0.1", port), Handler) as http:
+        http.memory, http.ui = memory, ui
         http.knowledge = Knowledge(memory)
         http.client, http.reviewer = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
-        config = {"project": args.project, "token": http.client, "port": http.server_port}
-        temp = args.data / (secrets.token_hex(8) + ".tmp")
+        config = {"project": project, "token": http.client, "port": http.server_port}
+        temp = data / (secrets.token_hex(8) + ".tmp")
         temp.write_text(json.dumps(config), encoding="utf-8")
-        temp.replace(args.data / "client.json")
+        temp.replace(data / "client.json")
         print(f"http://127.0.0.1:{http.server_port}/#{http.reviewer}", flush=True)
         try:
             http.serve_forever()

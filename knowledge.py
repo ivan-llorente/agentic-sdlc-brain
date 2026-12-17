@@ -5,6 +5,8 @@ import re
 from contextlib import closing
 from uuid import uuid4
 
+import locations
+from identity_domain import TimeCut
 from memory import Conflict, TRANSITIONS, now
 from vocabulary import INITIAL, PRIMITIVES, exact, extend, field, index, validate_values
 
@@ -77,18 +79,12 @@ CREATE TABLE IF NOT EXISTS request_attempt(
 """
 
 
-def item(row):
-    result = dict(row)
-    result["values"] = json.loads(result.pop("attributes"))
-    result["state"] = "confirmed"
-    return result
-
-
-def visible(db, key):
+def visible(db, key, valid_at=None, known_at=None):
     row = db.execute("SELECT * FROM visible_item WHERE id=?", (key,)).fetchone()
-    if row is None:
+    obj = row and locations.project(db, row, valid_at, known_at)
+    if not obj:
         raise Missing()
-    return item(row)
+    return obj
 
 
 def catalog(db, version=None):
@@ -99,7 +95,7 @@ def catalog(db, version=None):
     if not row:
         raise Missing()
     return dict(version=row["version"], source=row["source"], created=row["created"],
-                capabilities={"primitives": list(PRIMITIVES), "rules": False},
+                capabilities={"primitives": list(PRIMITIVES), "rules": False, "locations": True},
                 **json.loads(row["document"]))
 
 
@@ -125,16 +121,21 @@ def propose(db, path, data, definitions):
     version = data["version"]
     key = str(uuid4())
     source = field(data, "source", 300)
-    kind = data["type"]
     db.execute("INSERT INTO assertion VALUES(?,?,?)", (key, version, source))
-    if path == "items":
-        exact(data, "request_id version type title values source")
+    if path == "moves":
+        locations.propose_move(db, key, data, index(definitions["concepts"]))
+    elif path == "items":
+        kind = data["type"]
+        exact(data, "request_id version type title values source" + (" location" if "location" in data else ""))
         if kind == "decision":
             raise ValueError("use v1")
         validate_values(index(definitions["concepts"])[kind], data["values"])
         db.execute("INSERT INTO fact VALUES(?,?,?,?,?)",
                    (key, version, kind, field(data, "title", 140), json.dumps(data["values"])))
+        if "location" in data:
+            locations.initial(db, key, data["values"], data["location"])
     else:
+        kind = data["type"]
         exact(data, "request_id version type origin target source")
         rel = index(definitions["relations"])[kind]
         src, dst = endpoint(db, data["origin"]), endpoint(db, data["target"])
@@ -153,6 +154,8 @@ def review(db, data):
     if (type(data["revision"]) is not int or data["revision"] != row["revision"]
             or data["state"] not in TRANSITIONS.get(row["state"], ())):
         raise Conflict()
+    if data["state"] == "confirmed":
+        locations.check_review(db, key)
     link = db.execute("SELECT * FROM edge WHERE id=?", (key,)).fetchone()
     if link and data["state"] == "confirmed":
         for end in ("src", "dst"):
@@ -160,7 +163,7 @@ def review(db, data):
     return dict(id=key, revision=row["revision"] + 1, state=data["state"])
 
 
-def links(db, key=None):
+def links(db, key=None, valid_at=None, known_at=None):
     pending = key is None
     query = """SELECT a.*,e.name AS type,e.src,e.dst,e.src_rev,e.dst_rev
                FROM edge e JOIN latest_assertion a USING(id) WHERE a.state=?"""
@@ -168,8 +171,11 @@ def links(db, key=None):
     if not pending:
         query += " AND (e.src=? OR e.dst=?)"
     for row in db.execute(query, args):
+        if known_at and not TimeCut(valid_at, known_at).knows(locations.instant(row["changed"])):
+            continue
         try:
-            src, dst = visible(db, row["src"]), visible(db, row["dst"])
+            src = visible(db, row["src"], valid_at, known_at)
+            dst = visible(db, row["dst"], valid_at, known_at)
         except Missing:
             continue
         if (row["src_rev"], row["dst_rev"]) != (src["revision"], dst["revision"]):
@@ -187,7 +193,7 @@ class Knowledge:
     def __init__(self, memory):
         self.memory = memory
         with closing(memory.connect()) as db, db:
-            db.executescript(DDL)
+            db.executescript(DDL + locations.DDL)
             if not db.execute("SELECT 1 FROM catalog").fetchone():
                 publish(db, 1, INITIAL, "v1")
 
@@ -200,25 +206,42 @@ class Knowledge:
                     raise ValueError("version")
                 return catalog(db, version)
             if path == "items" and not params:
-                return {"items": [item(r) for r in db.execute("SELECT * FROM visible_item ORDER BY title,id")]}
+                rows = db.execute("SELECT * FROM visible_item ORDER BY title,id")
+                return {"items": [obj for row in rows if (obj := locations.project(db, row))]}
+            if path == "locations" and set(params) == {"id"}:
+                key = params["id"]
+                row = db.execute("SELECT * FROM visible_item WHERE id=?", (key,)).fetchone()
+                history = locations.history(db, row) if row else None
+                if history is None:
+                    raise Missing()
+                return {"id": key, "locations": history}
             if path == "items" and set(params) == {"id"}:
                 key = params["id"]
-                return {"item": visible(db, key), "links": list(links(db, key))}
+                record = visible(db, key)
+                response = {"item": record, "links": list(links(db, key))}
+                if "location" in record:
+                    row = db.execute("SELECT * FROM visible_item WHERE id=?", (key,)).fetchone()
+                    response["locations"] = locations.history(db, row)
+                return response
             if path == "pending" and not params:
                 if not reviewer:
                     raise PermissionError()
-                rows = db.execute("""SELECT a.*,f.kind AS type,title,attributes
-                    FROM latest_assertion a JOIN fact f USING(id) WHERE state='pending'""")
+                rows = db.execute("""SELECT a.*,f.kind AS type,title,attributes,l.property,l.valid_from
+                    FROM latest_assertion a JOIN fact f USING(id)
+                    LEFT JOIN location l USING(id) WHERE state='pending' """)
                 pending = []
                 for row in rows:
                     obj = dict(row)
                     obj["values"] = json.loads(obj.pop("attributes"))
+                    name, valid = obj.pop("property"), obj.pop("valid_from")
+                    if name:
+                        obj["location"] = dict(field=name, valid_from=valid)
                     pending.append(obj)
-                return {"items": pending + list(links(db))}
+                return {"items": pending + list(links(db)), "moves": list(locations.pending(db))}
             raise ValueError("route")
 
     def write(self, path, data, reviewer):
-        if path not in {"catalog", "items", "links", "review"}:
+        if path not in {"catalog", "items", "links", "moves", "review"}:
             raise ValueError("route")
         if path in {"catalog", "review"} and not reviewer:
             raise PermissionError()

@@ -46,3 +46,15 @@ python3 agentic-sdlc/recall.py --data ./datos-lab find referencia
 La primera consulta devuelve una lista vacía. En «Por revisar», actualiza, lee la propuesta y confirma. Repite la consulta desde otra terminal. Reinicia el servidor con el mismo directorio y repite. Para retirar el registro usa «Confirmadas» y «Retirar». La consulta siguiente debe quedar vacía. Al reiniciar cambia la URL de revisión.
 
 Usa un directorio privado nuevo por proyecto fuera de los repositorios. No compartas la URL, el historial de consola, la base ni client.json. Las credenciales de sesión son locales. No hay aislamiento frente a otros procesos con tu cuenta, acreditación individual, cifrado en disco ni autorización empresarial. No expongas el puerto ni uses datos sensibles. Retirar excluye de consultas futuras y conserva el historial local. No borra copias ya leídas. Confirmar una decisión no crea una norma.
+
+## Demostración local con un traslado pendiente
+
+Con las dependencias instaladas y el portal hermano actualizado, ejecuta desde la carpeta del servicio:
+
+```sh
+python3 -B demo.py
+```
+
+Abre la URL privada impresa y elige **Conocimiento**. Compara a.txt y b.txt, revisa la fuente y elige confirmar o descartar. Comprueba el historial de ubicación y el acuerdo «Conservar referencia». Los antecedentes ficticios se preparan en una base temporal independiente. El traslado queda pendiente de tu decisión. Ctrl+C detiene el servicio y descarta el ensayo.
+
+Las reglas de identidad y tiempo están en `identity_domain.py`. Los casos de uso en `identity_application.py` dependen del puerto Locations. `locations.py` traduce entre ese puerto y SQLite, dentro de la transacción del servicio. Ejecuta `python3 -B -m unittest test_identity` para probar las reglas sin servidor.

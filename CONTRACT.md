@@ -13,7 +13,9 @@ Respuesta correcta HTTP 200 con `schema: 2`, `project` y los campos indicados. L
 | POST /v2/items | Ambos. Propone una ficha con `type`, `title`, `values` y `source`. |
 | POST /v2/links | Ambos. Propone un vínculo con `type`, `origin`, `target` y `source`. Cada extremo es un objeto con `id` y `revision` confirmados. |
 | POST /v2/context | Ambos. Lectura desde objetos de la tarea en dos pasos. |
-| GET /v2/pending | Revisor. Devuelve las propuestas visibles de fichas y vínculos en `items`. |
+| POST /v2/moves | Ambos. Propone un cambio de ubicación para una única ficha visible. |
+| GET /v2/locations?id=UUID | Ambos. Devuelve `id` y la secuencia confirmada `locations` de la ficha visible. |
+| GET /v2/pending | Revisor. Devuelve las propuestas visibles de fichas y vínculos en `items` y los traslados en `moves`. |
 | POST /v2/review | Revisor. Envía `id`, `revision` y `state`. De pending a confirmed o dismissed. De confirmed a withdrawn. |
 
 Cada POST de escritura v2 incluye `version` entera del catálogo observado y un `request_id` único de 1–64 caracteres ASCII (letras, cifras, guion o guion bajo). Reintentar una operación incierta con exactamente la misma clave y datos devuelve el recibo original para ese rol. Consultar de nuevo para conocer el estado vigente. Cada intento aceptado registra rol, clave, fecha y si fue repetido. El recibo no incluye contenido de la ficha. No se registran intentos denegados en esta versión. Una clave reutilizada con datos distintos o una versión obsoleta devuelve 409. Las propuestas y revisiones devuelven id, revision y state. La evidencia declarada se expresa en source (1–300 caracteres con versión o referencia) y no se verifica externamente.
@@ -57,6 +59,36 @@ Ejemplo de propuesta después de publicar el catálogo anterior.
 ```
 
 La confirmación es independiente para cada vínculo y ficha. Una retirada oculta ambos sentidos de los vínculos afectados en lecturas posteriores, incluido el acceso directo. No borra copias ya entregadas. Las etiquetas históricas se recuperan con el número de catálogo de la ficha o vínculo. Las decisiones v1 usan el tipo de la versión inicial.
+
+## Identidad y ubicación
+
+Cuando `capabilities.locations` es true, una ficha nueva puede declarar la propiedad de texto que representa su ubicación y la fecha inicial de vigencia. Con el catálogo anterior se podría registrar una ventana que cambia de zona.
+
+    POST /v2/items
+    {"version":2,"request_id":"opening","type":"window","title":"Turno semanal","values":{"zone":"UTC"},"source":"Calendario v4","location":{"field":"zone","valid_from":"2025-03-01T00:00:00Z"}}
+
+Tras confirmar la ficha se puede proponer un traslado con una fuente. Para identificar la ficha se exige el tipo y **todos** sus valores actuales, incluido el ámbito si el catálogo lo representa. Solo cambia el campo indicado. El UUID, la revisión de la ficha, su título original y los extremos de los vínculos permanecen. Cada traslado tiene además su propio UUID y revisión.
+
+    POST /v2/moves
+    {"version":2,"request_id":"move-8","source":"Calendario v5","subject":{"type":"window","values":{"zone":"UTC"}},"field":"zone","destination":"CET","valid_from":"2025-03-08T00:00:00Z"}
+
+1. El servidor resuelve una única ficha y guarda su UUID y revisión, el identificador de ubicación anterior y la evidencia. Origen ambiguo o inexistente, destino ya ocupado por otra ficha con los mismos valores o vigencia anterior a la última confirmada producen 409. No se admiten fechas futuras al escribir. La fuente es declarada y el revisor debe contrastarla.
+2. El revisor consulta `moves` en `GET /v2/pending`. Comprueba `subject`, `subject_rev`, `previous`, `field`, `destination`, `valid_from` y `source`. Envía a `POST /v2/review` el `id` y la `revision` del traslado, la versión actual del catálogo, un request_id nuevo y el estado `confirmed` o `dismissed`. Se repite la comprobación de ocupación y revisión al confirmar. Si se adelantó otro traslado, descartar la propuesta obsoleta. En el portal, abrir Conocimiento y revisar Traslados pendientes. La propuesta incluye el origen original en `original` y la marca `obsolete` si la base cambió. La consulta de detalle de una ficha con ubicación incluye su lista `locations` en la misma transacción.
+3. Mientras esté en discusión, la resolución por atributos del origen devuelve `unresolved` con `reason: verify_location`. Un destino desconocido continúa sin resolver. El acceso por UUID y la lista de fichas conservan los últimos valores confirmados. Al confirmar, `values` refleja la nueva ubicación y `location` identifica la afirmación que la respalda. Dos fichas distintas pueden coincidir por atributos. El contexto devuelve `ambiguous` sin sus vínculos.
+4. Cada entrada de `locations` aporta campo, valor, fuente, id, revisión, rol revisor, inicio de vigencia y registro de la confirmación. Rige desde `valid_from` inclusive hasta el inicio de la siguiente ubicación, que queda excluido. En empates prevalece el último traslado de la cadena revisada. Retirar un traslado mediante `withdrawn` invalida la cadena completa y oculta la ficha, su historial y vínculos también en consultas históricas. Se conserva el registro local. No hay reparación automática. Retirar un vínculo solo excluye ese vínculo.
+
+Si una ficha con ubicación declarada intenta ocupar un destino adquirido por traslado confirmado, su confirmación devuelve 409. Si el alta se confirma primero, el traslado incompatible devuelve 409. Las fichas homónimas sin ubicación declarada siguen admitidas y una consulta ambigua se abstiene.
+
+### Dos fechas de consulta
+
+    POST /v2/context
+    {"subjects":[{"type":"window","values":{"zone":"CET"}}],"valid_at":"2025-03-09T00:00:00Z","known_at":"2025-03-09T00:00:00Z"}
+
+Ambos campos son opcionales y forman parte de la huella. Usar fecha y hora ISO 8601 con segundos, zona explícita y hasta seis decimales. El servidor normaliza a UTC. `valid_at` selecciona la ubicación vigente entonces. Si se omite usa la última. `known_at` limita las confirmaciones de fichas, decisiones, vínculos y ubicaciones a ese instante inclusive. Si se omite utiliza el conocimiento actual. El servidor establece el instante de confirmación. Una ubicación efectiva el día 8 y propuesta y confirmada el 12 no figura el día 9 con ambos cortes en el 9. Quitando `known_at` se reconstruye el traslado. En todos los casos se aplica la visibilidad actual y se revalidan ambos extremos.
+
+El intervalo de vigencia solo corresponde a la ubicación. Los vínculos y decisiones se filtran por confirmación, sin reconstruir un periodo de aplicabilidad. El catálogo es el vigente. Esta consulta tampoco prueba entrega ni lectura por una persona. `test_locations.py` reproduce la llegada tardía, un intervalo de revisión y una retirada posterior.
+
+**Bases anteriores.** La extensión añade una tabla de ubicación. Conserva los UUID, decisiones, recibos y vínculos. Las fichas sin `location` conservan la lectura por atributos. En el primer traslado confirmado se usa su valor de origen con inicio desconocido (`valid_from: null`). Leer ese valor antes del traslado no acredita su fecha de alta. Antes de migrar, detener el servicio y guardar una copia privada. El servicio anterior ignora los traslados y puede mostrar rutas obsoletas. Para volver a él, usar únicamente la copia previa, conservando la base ampliada para recuperar los cambios.
 
 ## Límites
 
