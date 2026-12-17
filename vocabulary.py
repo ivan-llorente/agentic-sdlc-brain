@@ -47,7 +47,7 @@ def index(entries, limit=128):
 
 
 def concept(entry, old):
-    exact(entry, "id label description properties")
+    exact(entry, "id label description properties" + (" identity" if "identity" in entry else ""))
     props = index(entry["properties"], 32)
     previous = index(old["properties"]) if old else {}
     if previous.keys() - props.keys():

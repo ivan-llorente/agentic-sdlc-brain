@@ -6,6 +6,7 @@ from contextlib import closing
 from uuid import uuid4
 
 import locations
+import key_adapter
 from identity_domain import TimeCut
 from memory import Conflict, TRANSITIONS, now
 from vocabulary import INITIAL, PRIMITIVES, exact, extend, field, index, validate_values
@@ -95,7 +96,7 @@ def catalog(db, version=None):
     if not row:
         raise Missing()
     return dict(version=row["version"], source=row["source"], created=row["created"],
-                capabilities={"primitives": list(PRIMITIVES), "rules": False, "locations": True},
+                capabilities={"primitives": list(PRIMITIVES), "rules": False, "locations": True, "declared_keys": True},
                 **json.loads(row["document"]))
 
 
@@ -123,17 +124,24 @@ def propose(db, path, data, definitions):
     source = field(data, "source", 300)
     db.execute("INSERT INTO assertion VALUES(?,?,?)", (key, version, source))
     if path == "moves":
-        locations.propose_move(db, key, data, index(definitions["concepts"]))
+        concepts = index(definitions["concepts"])
+        locations.propose_move(db, key, data, concepts)
+        key_adapter.check_location(concepts[data["subject"]["type"]], data["field"])
     elif path == "items":
         kind = data["type"]
         exact(data, "request_id version type title values source" + (" location" if "location" in data else ""))
         if kind == "decision":
             raise ValueError("use v1")
-        validate_values(index(definitions["concepts"])[kind], data["values"])
+        definition = index(definitions["concepts"])[kind]
+        validate_values(definition, data["values"])
+        spec = key_adapter.declaration(definition)
+        if spec:
+            spec.identify(data["values"])
         db.execute("INSERT INTO fact VALUES(?,?,?,?,?)",
                    (key, version, kind, field(data, "title", 140), json.dumps(data["values"])))
         if "location" in data:
             locations.initial(db, key, data["values"], data["location"])
+            key_adapter.check_location(definition, data["location"]["field"])
     else:
         kind = data["type"]
         exact(data, "request_id version type origin target source")
@@ -193,9 +201,18 @@ class Knowledge:
     def __init__(self, memory):
         self.memory = memory
         with closing(memory.connect()) as db, db:
-            db.executescript(DDL + locations.DDL)
+            db.executescript(DDL + locations.DDL + key_adapter.DDL)
             if not db.execute("SELECT 1 FROM catalog").fetchone():
                 publish(db, 1, INITIAL, "v1")
+
+    def get(self, data):
+        with closing(self.memory.connect()) as db, db:
+            db.execute("BEGIN")
+            current = catalog(db)
+            kind = field(data, "type", 48)
+            definition = index(current["concepts"])[kind]
+            item = key_adapter.read_by_key(db, data, definition)
+            return dict(version=current["version"], item=item)
 
     def read(self, path, params, reviewer):
         with closing(self.memory.connect()) as db, db:
@@ -253,6 +270,7 @@ class Knowledge:
         digest = hashlib.sha256(raw.encode()).hexdigest()
         with closing(self.memory.connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
+            key_adapter.enable_writer(db)
             prior = db.execute("SELECT * FROM receipt WHERE actor=? AND request_id=?",
                                (actor, request)).fetchone()
             if prior:
@@ -267,9 +285,17 @@ class Knowledge:
             if path == "catalog":
                 exact(data, "request_id version concepts relations source")
                 base = {k: current[k] for k in ("concepts", "relations")}
-                result = publish(db, version + 1, extend(base, data), field(data, "source", 300))
+                updated = extend(base, data)
+                previous = index(base["concepts"])
+                for entry in data["concepts"]:
+                    key_adapter.check_update(entry, previous.get(entry["id"]))
+                if any("identity" in entry for entry in updated["concepts"]):
+                    key_adapter.protect_format(db)
+                result = publish(db, version + 1, updated, field(data, "source", 300))
             else:
                 result = review(db, data) if path == "review" else propose(db, path, data, current)
+                if path == "review":
+                    key_adapter.on_review(db, index(current["concepts"]), result["id"], result["state"])
                 db.execute("INSERT INTO transition_log VALUES(?,?,?,?,?)",
                            (result["id"], result["revision"], result["state"], actor, now()))
             db.execute("INSERT INTO receipt VALUES(?,?,?,?,?,?)",

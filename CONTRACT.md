@@ -93,3 +93,35 @@ El intervalo de vigencia solo corresponde a la ubicación. Los vínculos y decis
 ## Límites
 
 400 indica datos inválidos, 401 credencial inválida, 403 permiso insuficiente, 404 recurso no visible, 409 conflicto y 503 servicio no disponible. Cuerpo JSON hasta 64 KiB. No se admiten claves duplicadas. Sin paginación en este piloto. La autorización se limita al proyecto y al rol local. El revisor es una capacidad de sesión. No acredita identidad humana. Mantener el servicio en loopback y usar únicamente datos de prueba. Hacer copia con el servicio detenido antes de abrir una base anterior. La extensión añade tablas sin editar el historial v1. Al volver al lector v1 el vocabulario queda fuera de su cobertura. Conservar la base ampliada para recuperar v2.
+
+## Consultar por clave declarada
+
+El catálogo anuncia `capabilities.declared_keys`. Al publicar por API de revisión un concepto nuevo, se puede añadir un objeto `identity` como uno de estos dos ejemplos.
+
+```json
+{"practice":"writing","owner":"Product","scope":"organization","fields":["code"]}
+```
+
+```json
+{"practice":"api","owner":"Platform","scope":"repository","repository_field":"repo","fields":["method","pattern"]}
+```
+
+Cada componente debe figurar una sola vez en la declaración y corresponder a una propiedad obligatoria del concepto. Para repositorio, el campo adicional es texto obligatorio y queda fuera de los componentes. Organización cubre solo el proyecto del proceso. El propietario y la práctica son metadatos declarados bajo la credencial local de revisión. No acreditan la identidad de un equipo. Al ampliar un tipo, incluir la declaración idéntica. Cambiarla, quitarla, añadirla a un tipo antiguo o mover un componente como si fuera una localización requiere una migración fuera del piloto. Se rechazan conflictos con 409. Se admiten propiedades opcionales adicionales.
+
+`POST /v2/get` es una lectura con las credenciales de cliente o revisión. Ejemplos para dos tipos hipotéticos con las declaraciones anteriores.
+
+```json
+{"type":"term","key":{"code":"borrador"}}
+```
+
+```json
+{"type":"route","repository":"acme/web","key":{"method":"GET","pattern":"/drafts"}}
+```
+
+El lector exige todos los componentes por nombre y, exclusivamente para ámbito de repositorio, el identificador de repositorio. Usa las primitivas JSON exactas. Conserva espacios, separadores, mayúsculas y puntos de código de las cadenas. El orden de envío es libre. El tipo, el ámbito y los componentes ordenados según el catálogo forman la dirección. Una solicitud incompleta, con campos adicionales, con primitiva incorrecta o para un tipo sin clave devuelve 400.
+
+La respuesta 200 incluye `project`, `schema`, `version` del catálogo vigente e `item`. La ficha visible añade `key`, `scope`, `repository` (null en organización), `practice` y `owner` a sus datos, UUID, revisión y fuente. Si falta o queda fuera de la vista actual, se devuelve `item: null`. Para tipos sin clave se mantiene la consulta por UUID. No guarda consultas.
+
+Al confirmar, la misma transacción reserva la clave y registra la revisión. Propuestas simultáneas pueden coexistir. Solo una puede confirmarse por clave activa. Una colisión deja la otra pendiente y devuelve 409. Retirar libera la clave. Una nueva propuesta confirmada tiene su propio UUID. Un recibo anterior no restaura la reserva. Esta operación aún no actualiza la ficha por clave.
+
+Antes de publicar la primera clave, detener el servidor y guardar una copia privada. Al publicar se instala en esa transacción una protección de formato en SQLite. El servidor v2 anterior puede leer las fichas compatibles, pero sus intentos de proponer, revisar o publicar sobre esta base fallan con 503. Actualizar el servidor para continuar. Nunca abrir dos servidores a la vez ni restaurar una copia sobre revisiones posteriores. Los clientes HTTP anteriores siguen usando el servidor actualizado. Esta protección de compatibilidad no impide que alguien con acceso directo al archivo lo modifique.

@@ -58,3 +58,5 @@ python3 -B demo.py
 Abre la URL privada impresa y elige **Conocimiento**. Compara a.txt y b.txt, revisa la fuente y elige confirmar o descartar. Comprueba el historial de ubicación y el acuerdo «Conservar referencia». Los antecedentes ficticios se preparan en una base temporal independiente. El traslado queda pendiente de tu decisión. Ctrl+C detiene el servicio y descarta el ensayo.
 
 Las reglas de identidad y tiempo están en `identity_domain.py`. Los casos de uso en `identity_application.py` dependen del puerto Locations. `locations.py` traduce entre ese puerto y SQLite, dentro de la transacción del servicio. Ejecuta `python3 -B -m unittest test_identity` para probar las reglas sin servidor.
+
+Con el catálogo actualizado, la [lectura por clave declarada](CONTRACT.md#consultar-por-clave-declarada) permite consultar una ficha sin conocer su UUID. Para crear o ampliar estos tipos usa el contrato de revisión de la API. El formulario actual no edita la declaración de identidad.
