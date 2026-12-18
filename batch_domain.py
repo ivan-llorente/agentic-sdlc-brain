@@ -56,6 +56,7 @@ class Proposal:
     source: str
     values: dict
     key: LogicalKey
+    base: "Base | None" = None
 
     @classmethod
     def prepare(cls, declaration: Declaration, origin: Origin, fields: dict, position: int):
@@ -77,7 +78,8 @@ class Proposal:
             raise Rejection("invalid_key", position) from None
         if key.repository != origin.repository:
             raise Rejection("wrong_scope", position)
-        return cls(fields["title"], fields["source"], values, key)
+        base = Base.parse(fields["base"], position) if "base" in fields else None
+        return cls(fields["title"], fields["source"], values, key, base)
 
 
 @dataclass(frozen=True)
@@ -95,3 +97,46 @@ class Batch:
             if proposal.key in seen:
                 raise Rejection("duplicate_key", position)
             seen.add(proposal.key)
+
+
+@dataclass(frozen=True)
+class Base:
+    subject: str
+    revision: int
+
+    @classmethod
+    def parse(cls, raw, position):
+        if (not isinstance(raw, dict) or set(raw) != {"id", "revision"}
+                or not isinstance(raw["id"], str)
+                or not re.fullmatch(r"[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}", raw["id"])
+                or type(raw["revision"]) is not int or not 2 <= raw["revision"] < 2**53):
+            raise Rejection("invalid_base", position)
+        return cls(raw["id"], raw["revision"])
+
+
+@dataclass(frozen=True)
+class Current:
+    base: Base
+    key: LogicalKey
+    location: tuple[str, str] | None = None
+
+
+def applicable(proposal: Proposal, current: Current | None) -> bool:
+    if current is None or proposal.base != current.base or proposal.key != current.key:
+        return False
+    if current.location:
+        field, value = current.location
+        return proposal.values.get(field) == value
+    return True
+
+
+class Outdated(Exception):
+    """The proposed replacement cannot be applied to this revision."""
+
+
+def decide(proposal: Proposal, current: Current | None, state: str) -> Base | None:
+    if state == "dismissed":
+        return None
+    if state != "confirmed" or not applicable(proposal, current):
+        raise Outdated()
+    return Base(current.base.subject, current.base.revision + 1)

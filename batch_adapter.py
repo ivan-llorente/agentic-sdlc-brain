@@ -3,6 +3,7 @@ import json
 from uuid import uuid4
 
 import batch_application
+import revision_adapter
 from batch_domain import Origin, Rejection, safe
 from key_adapter import declaration
 from locations import instant
@@ -47,6 +48,9 @@ class SQLiteStaging:
         self.version = version
         self.received = received
 
+    def current(self, proposal):
+        return revision_adapter.lookup(self.db, proposal)
+
     def stage(self, batch):
         # Block a previous writer that could review a member without its provenance.
         self.db.execute("""CREATE TRIGGER IF NOT EXISTS require_batch_review
@@ -64,8 +68,10 @@ class SQLiteStaging:
             self.db.execute("INSERT INTO fact VALUES(?,?,?,?,?)",
                             (subject, self.version, item.key.kind, item.title, json.dumps(item.values)))
             self.db.execute("INSERT INTO submission_item VALUES(?,?,?,?)", (batch_id, pos, subject, self.version))
-            self.db.execute("INSERT INTO transition_log VALUES(?,1,'pending',?,?)",
-                            (subject, self.actor, self.received))
+            if item.base:
+                revision_adapter.stage(self.db, subject, item.base)
+            self.db.execute("INSERT INTO transition_log VALUES(?,1,?,?,?)",
+                            (subject, "proposed_change" if item.base else "pending", self.actor, self.received))
             items.append(dict(id=subject, position=pos, revision=1))
         return dict(batch_id=batch_id, request_id=self.request, received_at=self.received,
                     version=self.version, items=items)
@@ -95,10 +101,11 @@ def submit(db, data, actor, current, received):
                                     SQLiteStaging(db, actor, data["request_id"], current["version"], received))
 
 
-def add_provenance(db, item):
+def add_provenance(db, item, evidence=None):
     """Only for reviewer reads, after checking visibility of this particular item."""
-    row = db.execute("""SELECT b.*, i.position FROM submission_item i
-                        JOIN submission b ON b.id=i.batch_id WHERE i.subject=?""", (item["id"],)).fetchone()
+    members = "submitted" if evidence else "submission_item"
+    row = db.execute(f"""SELECT b.*, i.position FROM {members} i
+                        JOIN submission b ON b.id=i.batch_id WHERE i.subject=?""", (evidence or item["id"],)).fetchone()
     if row:
         info = dict(row)
         system, work_id = info.pop("work_system"), info.pop("work_id")

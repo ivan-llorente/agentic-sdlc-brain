@@ -49,20 +49,23 @@ def initial(db, key, values, location):
 
 def load_history(db, item_row):
     """A withdrawn claim invalidates the chain. Never fall back to a stale address."""
-    rows = db.execute("""SELECT l.property,l.value,l.valid_from,a.*
-        FROM location l JOIN latest_assertion a USING(id)
-        WHERE l.subject=? AND a.state IN ('confirmed','withdrawn') ORDER BY l.rowid""",
+    rows = db.execute("""SELECT l.property,l.value,l.valid_from,l.subject_rev,a.source,t.*
+        FROM location l JOIN assertion a USING(id) JOIN latest_assertion current USING(id)
+        JOIN transition_log t ON t.id=l.id AND t.revision=2
+        WHERE l.subject=? AND current.state IN ('confirmed','withdrawn') ORDER BY l.rowid""",
                       (item_row["id"],)).fetchall()
-    if any(row["state"] == "withdrawn" for row in rows):
+    if db.execute("""SELECT 1 FROM location JOIN latest_assertion USING(id)
+                     WHERE subject=? AND state='withdrawn'""", (item_row["id"],)).fetchone():
         return LocationHistory(item_row["id"], (), withdrawn=True)
     result = []
     for row in rows:
         registered = instant(row["changed"])
         if not result and row["id"] != item_row["id"]:
             # A pre-extension item can be moved without rewriting its assertion.
-            base = db.execute("SELECT * FROM latest_assertion WHERE id=?", (item_row["id"],)).fetchone()
+            base = db.execute("""SELECT * FROM content_version WHERE id=? AND revision=?""",
+                              (item_row["id"], row["subject_rev"])).fetchone()
             result.append(Location(id=base["id"], revision=base["revision"], field=row["property"],
-                               value=json.loads(item_row["attributes"])[row["property"]], source=base["source"],
+                               value=json.loads(base["attributes"])[row["property"]], source=base["source"],
                                valid_from=None, recorded_at=instant(base["changed"]), actor=base["actor"]))
         result.append(Location(id=row["id"], revision=row["revision"], field=row["property"],
                            value=row["value"], valid_from=row["valid_from"], source=row["source"],
@@ -87,7 +90,14 @@ def project(db, row, valid_at=None, known_at=None):
                             UNION ALL SELECT changed FROM current_record WHERE id=?""",
                            (obj["id"], obj["id"])).fetchone()[0]
         if not cut.knows(instant(stamp)):
-            return None
+            # Only reached through a currently visible subject. Withdrawal wins over a time cut.
+            older = db.execute("""SELECT * FROM content_version WHERE id=? AND revision<?
+                                  ORDER BY revision DESC""", (obj["id"], obj["revision"]))
+            version = next((v for v in older if cut.knows(instant(v["changed"]))), None)
+            if version is None:
+                return None
+            obj.update(revision=version["revision"], version=version["version"], title=version["title"],
+                       source=version["source"], values=json.loads(version["attributes"]))
     try:
         current = load_history(db, row).resolve(cut)
     except ContinuityConflict:
@@ -151,8 +161,15 @@ def pending(db, key=None):
         obj = visible and project(db, visible)
         if obj:
             basis = Basis(obj["id"], row["subject_rev"], row["previous"])
-            original = next((claim.value for claim in load_history(db, visible).entries
-                             if claim.id == basis.previous and claim.field == row["field"]), obj["values"][row["field"]])
+            # Read the basis actually reviewed, even if a later revision removed the field.
+            prior = db.execute("SELECT value FROM location WHERE id=? AND property=?",
+                               (basis.previous, row["field"])).fetchone()
+            if prior:
+                original = prior["value"]
+            else:
+                version = db.execute("SELECT attributes FROM content_version WHERE id=? AND revision=?",
+                                     (basis.subject, basis.revision)).fetchone()
+                original = json.loads(version["attributes"])[row["field"]]
             obsolete = not basis.matches(obj["revision"], obj.get("location", obj)["id"])
             yield dict(row, subject=obj, original=original, obsolete=obsolete)
 
@@ -170,7 +187,7 @@ def check_review(db, key):
     if not db.execute("SELECT 1 FROM location WHERE id=? AND previous IS NOT NULL", (key,)).fetchone():
         return
     move = next(pending(db, key), None)
-    if not move:
+    if not move or move["obsolete"]:
         raise Conflict()
     obj = move["subject"]
     basis = Basis(obj["id"], move["subject_rev"], move["previous"])
@@ -186,8 +203,8 @@ def uncertain(db, obj, valid_at, known_at):
     query = """SELECT p.changed,l.valid_from,r.changed AS reviewed
                FROM location l JOIN transition_log p ON p.id=l.id AND p.revision=1
                LEFT JOIN transition_log r ON r.id=l.id AND r.revision=2
-               WHERE l.subject=? AND l.previous=?"""
-    for row in db.execute(query, (obj["id"], obj.get("location", obj)["id"])):
+               WHERE l.subject=? AND l.previous=? AND l.subject_rev=?"""
+    for row in db.execute(query, (obj["id"], obj.get("location", obj)["id"], obj["revision"])):
         cut = TimeCut(valid_at, known_at)
         if cut.disputed(row["valid_from"], instant(row["changed"]),
                         instant(row["reviewed"]) if row["reviewed"] else None):

@@ -25,11 +25,11 @@ def resolve(db, selector, concepts, valid_at=None, known_at=None):
         # A query may specify a subset of the fields required at creation.
         validate_values({"properties": [dict(p, required=False)
                                         for p in definition["properties"]]}, wanted)
-        if "title" in selector:
-            title = field(selector, "title", 140)
+        title = field(selector, "title", 140) if "title" in selector else None
+        if title and not known_at:
             rows = db.execute("SELECT * FROM visible_item WHERE type=? AND title=? ORDER BY id",
                               (kind, title))
-        elif wanted:
+        elif title or wanted:
             rows = db.execute("SELECT * FROM visible_item WHERE type=? ORDER BY id", (kind,))
         else:
             raise ValueError("empty selector")
@@ -37,7 +37,7 @@ def resolve(db, selector, concepts, valid_at=None, known_at=None):
     matches = []
     for row in rows:
         candidate = locations.project(db, row, valid_at, known_at)
-        if candidate and all(candidate["values"].get(k) == v for k, v in wanted.items()):
+        if candidate and candidate["title"] == selector.get("title", candidate["title"]) and all(candidate["values"].get(k) == v for k, v in wanted.items()):
             matches.append(candidate)
     if not matches:
         return {"status": "unresolved"}

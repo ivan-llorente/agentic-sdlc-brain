@@ -9,6 +9,7 @@ import locations
 import key_adapter
 import catalog_adapter
 import batch_adapter
+import revision_adapter
 from identity_domain import TimeCut
 from memory import Conflict, TRANSITIONS, now
 from vocabulary import INITIAL, PRIMITIVES, exact, field, index, validate_values
@@ -43,35 +44,6 @@ CREATE TABLE IF NOT EXISTS fact(
     title TEXT NOT NULL, attributes TEXT NOT NULL,
     FOREIGN KEY(id,version) REFERENCES assertion(id,version),
     FOREIGN KEY(version,kind) REFERENCES concept(version,name));
--- Signed-off endpoint identities only. Authority still comes from current state on every read.
-CREATE TABLE IF NOT EXISTS endpoint(
-    id TEXT PRIMARY KEY, revision INTEGER NOT NULL, kind TEXT NOT NULL,
-    UNIQUE(id,revision,kind));
-CREATE TRIGGER IF NOT EXISTS decision_endpoint AFTER INSERT ON review
-WHEN NEW.state='confirmed' BEGIN
-    INSERT INTO endpoint VALUES(NEW.id,NEW.revision,'decision');
-END;
-INSERT OR IGNORE INTO endpoint SELECT id,revision,'decision' FROM review WHERE state='confirmed';
-CREATE TRIGGER IF NOT EXISTS fact_endpoint AFTER INSERT ON transition_log
-WHEN NEW.state='confirmed' BEGIN
-    INSERT INTO endpoint SELECT id,NEW.revision,kind FROM fact WHERE id=NEW.id;
-END;
-CREATE TABLE IF NOT EXISTS edge(
-    id TEXT PRIMARY KEY, version INTEGER NOT NULL, name TEXT NOT NULL,
-    src TEXT NOT NULL, src_rev INTEGER NOT NULL, src_kind TEXT NOT NULL,
-    dst TEXT NOT NULL, dst_rev INTEGER NOT NULL, dst_kind TEXT NOT NULL,
-    FOREIGN KEY(id,version) REFERENCES assertion(id,version),
-    FOREIGN KEY(version,name,src_kind,dst_kind) REFERENCES predicate(version,name,src,dst),
-    FOREIGN KEY(src,src_rev,src_kind) REFERENCES endpoint(id,revision,kind),
-    FOREIGN KEY(dst,dst_rev,dst_kind) REFERENCES endpoint(id,revision,kind));
-CREATE INDEX IF NOT EXISTS outgoing ON edge(src,name);
-CREATE INDEX IF NOT EXISTS incoming ON edge(dst,name);
-CREATE VIEW IF NOT EXISTS visible_item AS
-    SELECT id,revision,1 AS version,'decision' AS type,title,source,body,kind,'{}' AS attributes
-        FROM current_record WHERE state='confirmed'
-    UNION ALL
-    SELECT id,revision,a.version,f.kind,title,source,NULL,NULL,attributes
-        FROM latest_assertion a JOIN fact f USING(id) WHERE state='confirmed';
 CREATE TABLE IF NOT EXISTS receipt(
     actor TEXT NOT NULL, request_id TEXT NOT NULL, digest TEXT NOT NULL, operation TEXT NOT NULL,
     response TEXT NOT NULL, created TEXT NOT NULL, PRIMARY KEY(actor,request_id));
@@ -99,7 +71,7 @@ def catalog(db, version=None):
         raise Missing()
     return dict(version=row["version"], source=row["source"], created=row["created"],
                 capabilities={"primitives": list(PRIMITIVES), "rules": False, "locations": True, "declared_keys": True,
-                              "type_profiles": True, "batches": True},
+                              "type_profiles": True, "batches": True, "content_review": True},
                 **json.loads(row["document"]))
 
 
@@ -205,6 +177,7 @@ class Knowledge:
         self.memory = memory
         with closing(memory.connect()) as db, db:
             db.executescript(DDL + locations.DDL + key_adapter.DDL + batch_adapter.DDL)
+            revision_adapter.install(db)
             if not db.execute("SELECT 1 FROM catalog").fetchone():
                 publish(db, 1, INITIAL, "v1")
 
@@ -241,6 +214,12 @@ class Knowledge:
                 if reviewer:
                     batch_adapter.add_provenance(db, record)
                 response = {"item": record, "links": list(links(db, key))}
+                if reviewer:
+                    versions = list(revision_adapter.history(db, key))
+                    if len(versions) > 1:
+                        for item in versions:
+                            batch_adapter.add_provenance(db, item, item["evidence"])
+                        response["history"] = versions
                 if "location" in record:
                     row = db.execute("SELECT * FROM visible_item WHERE id=?", (key,)).fetchone()
                     response["locations"] = locations.history(db, row)
@@ -260,7 +239,13 @@ class Knowledge:
                         obj["location"] = dict(field=name, valid_from=valid)
                     batch_adapter.add_provenance(db, obj)
                     pending.append(obj)
-                return {"items": pending + list(links(db)), "moves": list(locations.pending(db))}
+                result = {"items": pending + list(links(db)), "moves": list(locations.pending(db))}
+                changes = list(revision_adapter.pending(db, index(catalog(db)["concepts"])))
+                if changes:
+                    for change in changes:
+                        batch_adapter.add_provenance(db, change)
+                    result["changes"] = changes
+                return result
             raise ValueError("route")
 
     def write(self, path, data, reviewer):
@@ -277,6 +262,7 @@ class Knowledge:
         with closing(self.memory.connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
             key_adapter.enable_writer(db)
+            db.create_function("supports_content_review", 0, lambda: 1)
             db.create_function("supports_batches", 0, lambda: 1)
             db.create_function("supports_type_profiles", 0, lambda: 1)
             prior = db.execute("SELECT * FROM receipt WHERE actor=? AND request_id=?",
@@ -294,6 +280,8 @@ class Knowledge:
             received = now()
             if path == "batches":
                 result = batch_adapter.submit(db, data, actor, current, received)
+            elif path == "review" and "base" in data:
+                result = revision_adapter.review(db, data, index(current["concepts"]), actor, received)
             elif path == "catalog":
                 exact(data, "request_id version concepts relations source")
                 base = {k: current[k] for k in ("concepts", "relations")}

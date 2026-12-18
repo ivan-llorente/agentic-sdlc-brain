@@ -167,7 +167,7 @@ class BatchTest(unittest.TestCase):
 
     def test_mid_write_rollback_includes_receipt_and_links(self):
         with closing(self.memory.connect()) as db, db:
-            db.execute("""CREATE TRIGGER stop_batch BEFORE INSERT ON submission_item WHEN NEW.position=2
+            db.execute("""CREATE TRIGGER stop_batch BEFORE INSERT ON submitted WHEN NEW.position=2
                           BEGIN SELECT RAISE(ABORT,'test failure'); END""")
         with self.assertRaises(sqlite3.IntegrityError):
             self.send(batch())
