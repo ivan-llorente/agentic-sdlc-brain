@@ -3,7 +3,7 @@ import json
 import sqlite3
 
 import key_application
-from key_domain import Declaration, KeyConflict, protect_declaration
+from key_domain import Declaration, KeyConflict
 from memory import Conflict
 import locations
 
@@ -39,20 +39,14 @@ def declaration(definition):
     expected = {"practice", "owner", "scope", "fields"}
     if spec.get("scope") == "repository":
         expected.add("repository_field")
+    if "cardinality" in spec:
+        expected.add("cardinality")
     if set(spec) != expected:
         raise ValueError("identity fields")
     required = {p["id"]: p["primitive"] for p in definition["properties"] if p["required"]}
     return Declaration.declare(definition["id"], spec["practice"], spec["owner"], spec["scope"],
-                               spec.get("repository_field"), spec["fields"], required)
-
-
-def check_update(entry, previous):
-    candidate = declaration(entry)
-    if previous:
-        try:
-            protect_declaration(declaration(previous), candidate)
-        except KeyConflict as error:
-            raise Conflict() from error
+                               spec.get("repository_field"), spec["fields"], required,
+                               spec.get("cardinality", "many"))
 
 
 def check_location(definition, name):
@@ -111,6 +105,15 @@ def read_by_key(db, data, definition):
     spec = declaration(definition)
     if not spec:
         raise ValueError("no declared key")
-    if set(data) != ({"type", "key", "repository"} if spec.repository_field else {"type", "key"}):
+    selector = "single" if spec.cardinality == "one" else "key"
+    expected = {"type", selector}
+    if spec.repository_field:
+        expected.add("repository")
+    if set(data) != expected or (selector == "single" and data["single"] is not True):
         raise ValueError("lookup fields")
-    return key_application.get(SQLiteKeyIndex(db), spec, data["key"], data.get("repository"))
+    item = key_application.get(SQLiteKeyIndex(db), spec, data.get("key", {}), data.get("repository"))
+    if item is not None:
+        item["cardinality"] = spec.cardinality
+        if "origin" in definition:
+            item["origin"] = definition["origin"]
+    return item

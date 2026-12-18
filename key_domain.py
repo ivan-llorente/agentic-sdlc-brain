@@ -45,9 +45,10 @@ class Declaration:
     scope: str
     repository_field: str | None
     components: tuple[Component, ...]
+    cardinality: str = "many"
 
     @classmethod
-    def declare(cls, kind, practice, owner, scope, repository_field, fields, required):
+    def declare(cls, kind, practice, owner, scope, repository_field, fields, required, cardinality="many"):
         check_text(practice, 80)
         check_text(owner, 80)
         if scope not in ("organization", "repository"):
@@ -57,12 +58,14 @@ class Declaration:
                 raise ValueError("repository field")
         elif repository_field is not None:
             raise ValueError("unexpected repository field")
-        if (not isinstance(fields, list) or not fields
+        if cardinality not in ("one", "many") or not isinstance(fields, list):
+            raise ValueError("cardinality")
+        if ((cardinality == "one") != (len(fields) == 0)
                 or any(not isinstance(f, str) or f not in required for f in fields)
                 or len(fields) != len(set(fields)) or repository_field in fields):
             raise ValueError("key requires distinct mandatory fields")
         return cls(kind, practice, owner, scope, repository_field,
-                   tuple(Component(f, required[f]) for f in fields))
+                   tuple(Component(f, required[f]) for f in fields), cardinality)
 
     def resolve(self, values: Mapping[str, Scalar], repository: str | None) -> LogicalKey:
         if self.repository_field:

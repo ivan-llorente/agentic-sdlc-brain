@@ -1,11 +1,10 @@
 """Declarative catalog. Only server-generated schemas reach the validator."""
-import re
 
 from jsonschema import Draft202012Validator
 
+from catalog_domain import IDENTIFIER as KEY
 from memory import Conflict, field as legacy_field
 
-KEY = re.compile(r"[a-z][a-z0-9_-]{0,47}")
 LIMIT = 2**53 - 1
 PRIMITIVES = {
     "string": {"type": "string", "minLength": 1, "maxLength": 500},
@@ -47,7 +46,8 @@ def index(entries, limit=128):
 
 
 def concept(entry, old):
-    exact(entry, "id label description properties" + (" identity" if "identity" in entry else ""))
+    optional = {"identity", "origin", "names", "references"}
+    exact(entry, "id label description properties " + " ".join(optional.intersection(entry)))
     props = index(entry["properties"], 32)
     previous = index(old["properties"]) if old else {}
     if previous.keys() - props.keys():

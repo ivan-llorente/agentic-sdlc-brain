@@ -12,6 +12,7 @@ Respuesta correcta HTTP 200 con `schema: 2`, `project` y los campos indicados. L
 | GET /v2/items?id=UUID | Ambos. Devuelve `item` y `links`. Cada vínculo indica `direction` (out/in), identificadores, revisiones, catálogo, fuente y ficha del otro extremo en `other`. |
 | POST /v2/items | Ambos. Propone una ficha con `type`, `title`, `values` y `source`. |
 | POST /v2/links | Ambos. Propone un vínculo con `type`, `origin`, `target` y `source`. Cada extremo es un objeto con `id` y `revision` confirmados. |
+| POST /v2/get | Ambos. Lee por clave o por selector explícito de ficha única. |
 | POST /v2/context | Ambos. Lectura desde objetos de la tarea en dos pasos. |
 | POST /v2/moves | Ambos. Propone un cambio de ubicación para una única ficha visible. |
 | GET /v2/locations?id=UUID | Ambos. Devuelve `id` y la secuencia confirmada `locations` de la ficha visible. |
@@ -125,3 +126,42 @@ La respuesta 200 incluye `project`, `schema`, `version` del catálogo vigente e 
 Al confirmar, la misma transacción reserva la clave y registra la revisión. Propuestas simultáneas pueden coexistir. Solo una puede confirmarse por clave activa. Una colisión deja la otra pendiente y devuelve 409. Retirar libera la clave. Una nueva propuesta confirmada tiene su propio UUID. Un recibo anterior no restaura la reserva. Esta operación aún no actualiza la ficha por clave.
 
 Antes de publicar la primera clave, detener el servidor y guardar una copia privada. Al publicar se instala en esa transacción una protección de formato en SQLite. El servidor v2 anterior puede leer las fichas compatibles, pero sus intentos de proponer, revisar o publicar sobre esta base fallan con 503. Actualizar el servidor para continuar. Nunca abrir dos servidores a la vez ni restaurar una copia sobre revisiones posteriores. Los clientes HTTP anteriores siguen usando el servidor actualizado. Esta protección de compatibilidad no impide que alguien con acceso directo al archivo lo modifique.
+
+## Origen, cardinalidad y referencias
+
+Si el catálogo anuncia `capabilities.type_profiles`, el revisor puede publicar conceptos con estas declaraciones. Ejemplo completo sobre un catálogo inicial.
+
+```json
+{
+  "request_id": "profiles-1", "version": 1, "source": "Modelo de ejemplo",
+  "concepts": [
+    {
+      "id": "inventory", "label": "Inventario", "description": "Un inventario por repositorio",
+      "origin": "derived",
+      "identity": {"practice":"api","owner":"Platform","scope":"repository","repository_field":"repo",
+                   "cardinality":"one","fields":[]},
+      "properties": [{"id":"repo","label":"Repositorio","primitive":"string","required":true}],
+      "references": [{"field":"routes","targets":["route"],"cardinality":"many","by":"name"}]
+    },
+    {
+      "id": "route", "label": "Ruta", "description": "Ruta por método y patrón",
+      "origin": "reported", "names": "pattern",
+      "identity": {"practice":"api","owner":"Platform","scope":"repository","repository_field":"repo",
+                   "cardinality":"many","fields":["method","pattern"]},
+      "properties": [
+        {"id":"repo","label":"Repositorio","primitive":"string","required":true},
+        {"id":"method","label":"Método","primitive":"string","required":true},
+        {"id":"pattern","label":"Patrón","primitive":"string","required":true}
+      ],
+      "references": [{"field":"inventory","targets":["inventory"],"cardinality":"one","by":"key"}]
+    }
+  ], "relations": []
+}
+```
+
+- **Origen declarado.** `derived` procede de una derivación, `reported` de una aportación, `accepted` identifica una clase de conocimiento aceptado y `norm` material normativo. Estas etiquetas requieren identidad y son descriptivas. No autorizan sustituciones, confirman fichas ni activan normas. Sin `origin` el origen queda sin declarar. Conservar esa ausencia al actualizar.
+- **Identidad.** En `identity`, `many` es el valor predeterminado y exige campos de clave. Solo `one` admite y exige `fields: []`. En este caso el tipo y el ámbito bastan para identificar una única ficha activa. Las propuestas compiten al confirmar. Enviar a `POST /v2/get` el cuerpo `{"type":"inventory","repository":"acme/web","single":true}`. Para organización, omitir `repository`. La respuesta conserva el formato anterior con clave vacía para la ficha única, cardinalidad y origen si se declaró. Enviar `key: {}` o mezclar selectores es inválido.
+- **Referencias.** Hasta 32 campos opcionales por tipo, con identificador propio distinto de las propiedades. El campo apunta desde el tipo que lo declara hacia uno de los tipos de `targets`, sin duplicados. Cada tipo destino debe tener identidad declarada en la publicación resultante. Se admiten ciclos. `one` expresa una cita y `many` una lista ordenada. `by: key` usa la identidad del destino. `by: name` exige que cada destino declare en `names` una propiedad de texto obligatoria distinta del identificador del repositorio. Un nombre puede ser ambiguo. Una referencia de organización a un repositorio carece de ámbito y se rechaza. Solo se valida la declaración. No enviar estas referencias como valores escalares. No se resuelven ni generan vínculos entre UUID.
+- **Evolución.** Se admiten propiedades opcionales compatibles y referencias opcionales añadidas al final de la lista. El servidor conserva la representación inicial de la identidad aunque el editor explicite el valor predeterminado `many`. Solo explicitarlo es un cambio vacío (400). Conservar origen, identidad, criterio de nombre y campos de referencia ya publicados, incluidos sus destinos y su orden. Para cambiar significado hace falta una migración o un tipo nuevo. Consultar versiones anteriores con `GET /v2/catalog?version=N`. Las capacidades indican el soporte del servidor actual.
+
+Antes de publicar una declaración ampliada, guardar una copia privada con el servicio detenido. El formato protege frente a escrituras v2 de servidores que solo conocen las claves. Estos conservan la lectura de las fichas anteriores. Al retroceder, usar solo lectores compatibles y volver al servidor actualizado antes de escribir. No restaurar una copia sobre cambios posteriores.

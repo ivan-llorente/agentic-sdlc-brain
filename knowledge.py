@@ -7,9 +7,10 @@ from uuid import uuid4
 
 import locations
 import key_adapter
+import catalog_adapter
 from identity_domain import TimeCut
 from memory import Conflict, TRANSITIONS, now
-from vocabulary import INITIAL, PRIMITIVES, exact, extend, field, index, validate_values
+from vocabulary import INITIAL, PRIMITIVES, exact, field, index, validate_values
 
 
 class Missing(Exception):
@@ -96,7 +97,8 @@ def catalog(db, version=None):
     if not row:
         raise Missing()
     return dict(version=row["version"], source=row["source"], created=row["created"],
-                capabilities={"primitives": list(PRIMITIVES), "rules": False, "locations": True, "declared_keys": True},
+                capabilities={"primitives": list(PRIMITIVES), "rules": False, "locations": True, "declared_keys": True,
+                              "type_profiles": True},
                 **json.loads(row["document"]))
 
 
@@ -271,6 +273,7 @@ class Knowledge:
         with closing(self.memory.connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
             key_adapter.enable_writer(db)
+            db.create_function("supports_type_profiles", 0, lambda: 1)
             prior = db.execute("SELECT * FROM receipt WHERE actor=? AND request_id=?",
                                (actor, request)).fetchone()
             if prior:
@@ -285,13 +288,9 @@ class Knowledge:
             if path == "catalog":
                 exact(data, "request_id version concepts relations source")
                 base = {k: current[k] for k in ("concepts", "relations")}
-                updated = extend(base, data)
-                previous = index(base["concepts"])
-                for entry in data["concepts"]:
-                    key_adapter.check_update(entry, previous.get(entry["id"]))
-                if any("identity" in entry for entry in updated["concepts"]):
-                    key_adapter.protect_format(db)
-                result = publish(db, version + 1, updated, field(data, "source", 300))
+                source = field(data, "source", 300)
+                result = catalog_adapter.publish(db, base, data,
+                                                 lambda definitions: publish(db, version + 1, definitions, source))
             else:
                 result = review(db, data) if path == "review" else propose(db, path, data, current)
                 if path == "review":
