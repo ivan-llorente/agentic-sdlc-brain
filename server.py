@@ -77,6 +77,8 @@ class Handler(BaseHTTPRequestHandler):
                 if any(len(values) != 1 for values in params.values()):
                     raise ValueError("duplicate parameter")
                 result = store.read(operation, {k: v[0] for k, v in params.items()}, reviewer)
+            elif operation == "find" and not path.query:
+                result = store.find(payload)
             elif operation == "get" and not path.query:
                 result = store.get(payload)
             elif operation == "context" and not path.query:

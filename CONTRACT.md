@@ -350,3 +350,42 @@ Una respuesta con `steps` vacío solo describe conexiones visibles con estos fil
 **Límites del piloto.** Se admiten hasta 128 vértices (incluidos origen y trabajos externos) y 256 pasos. Si se necesitan entradas, se construye un índice temporal de las referencias sobre un máximo de 512 fichas visibles con declaraciones almacenadas y 4096 referencias antes del filtro de campos. Superar un límite produce HTTP 422 con `error=around_limit`, sin resultados parciales. Para el límite de recorrido acotar campos o profundidad. Para el índice de entradas, reducir profundidad puede no ayudar. Solo si la tarea lo permite, escoger `out` y dejar expresamente pendiente el impacto entrante. Antes de ampliar el piloto medir el coste de lectura por nombre, la construcción del índice y los permisos por recurso.
 
 La operación no introduce migraciones. Un servicio anterior puede seguir funcionando con la misma base dentro de los límites ya documentados para lecturas técnicas, pero carece de esta operación. Verificar la capacidad antes de depender de ella.
+
+## Selección estructurada de fichas
+
+Si el catálogo anuncia `capabilities.find`, enviar `POST /v2/find` con credencial de consulta o revisión, sin parámetros en la URL. Es una lectura del proyecto local en una sola transacción. Acepta un objeto JSON UTF-8 de hasta 64 KiB. No registra el cuerpo ni modifica la base. El permiso de lectura sigue siendo para todo el proyecto del piloto.
+
+Ejemplo para un catálogo que declara `routes` como referencias múltiples por nombre.
+
+```json
+{
+  "types": ["service"],
+  "repositories": ["norte"],
+  "where": [{"field": "routes", "holds": {"type": "route", "name": "/drafts"}}],
+  "limit": 20
+}
+```
+
+| Campo | Significado |
+|---|---|
+| `types` | De 1 a 128 identificadores de tipo distintos. Obligatorio. Incluye cualquier tipo del catálogo, también `decision` de v1, cuya ficha carece de propiedades declaradas. |
+| `repositories` | De 1 a 128 identificadores distintos. Selecciona solo fichas con identidad en uno de esos repositorios. Omitir para abarcar también organización y tipos sin clave declarada. |
+| `where` | Hasta 32 condiciones. Cada una tiene `field` y exactamente un operador. Deben cumplirse todas. |
+| `about` | Selección por destino declarado en cualquier campo de referencia de la ficha. |
+| `limit` | Entero de 1 a 100. Por defecto 20. |
+
+Las listas de tipos y repositorios expresan alternativas dentro de cada lista. Los identificadores y los textos se comparan exactamente, incluidas las mayúsculas. Cada condición debe ser aplicable al menos a un tipo pedido según el catálogo actual. Solo entran en el resultado tipos a los que se puedan aplicar todas. Las condiciones se evalúan sobre los valores visibles vigentes, incluida la ubicación revisada si procede.
+
+- `{"field":"active","is":false}` pide un booleano falso. `{"field":"active","is_not":true}` pide un valor conocido distinto de verdadero. Ambos excluyen ausentes. No hay conversión entre cadenas, enteros y booleanos.
+- `{"field":"active","set":true}` exige valor, incluido cero o falso. `{"field":"routes","not_set":true}` pide que falte la declaración o la lista esté vacía. Ambos operadores admiten propiedades y campos de referencia. Un tipo sin ese campo queda fuera incluso con `not_set`.
+- `holds` compara un elemento completo de un campo de referencias de cardinalidad `many`. Respeta el formato declarado de nombre, clave, revisión fija o trabajo externo. Las propiedades del catálogo siguen siendo escalares.
+- `{"about":{"type":"route"}}` pide al menos una declaración hacia ese tipo. Con `"none":true` pide ninguna. Solo participan tipos cuyo catálogo permita apuntar a ese destino. Un campo de trabajo externo carece de tipo destino.
+- `{"about":{"type":"route","literal":{"type":"route","name":"/drafts"},"or_none":true}}` elige fichas que declaran ese literal o ninguna referencia de tipo `route`. Omitir `or_none` exige el literal. La opción `or_none` requiere literal, y `none:true` es incompatible con ambos. Para acotar homónimos, indicar también repositorios y condiciones sobre los campos de contexto del origen.
+
+La consulta opera sobre las **declaraciones** de la revisión visible, incluidos destinos tardíos, ambiguos o retirados. No sigue enlaces revisados ni supone que el destino existe. Usar [around](#impacto-entre-fichas-visibles) desde el UUID del origen para comprobar la conexión actual. Si se retira la ficha de origen, deja de aparecer.
+
+**Respuesta 200.** Incluye `schema` 2, `project`, versión actual del catálogo `version`, la consulta original `query`, límite efectivo `limit`, `items` y `more`. Se devuelve una fila por ficha en orden ascendente de UUID. Si hay otra coincidencia visible después del límite, `more` es verdadero. Acotar la selección o aumentar el límite. Sin cursor ni recuento total. Un conjunto vacío describe solo las fuentes visibles con esos filtros en ese momento.
+
+Cada fila incluye UUID, revisión y versión de catálogo de la ficha, título, tipo, fuente y valores actuales. Si hay identidad declarada, incluye `key` y `repository` (null para organización). Si procede de lectura técnica, conserva identificador de lectura, productor, revisión de fuente y fecha de recepción. Si hay ubicación revisada, `location` identifica su campo y evidencia. `declarations` conserva las posiciones originales de los campos de referencia consultados y de las citas del tipo solicitado por `about`, con su literal, modo, repositorio y contexto. Puede incluir otros elementos de un campo donde se buscó una coincidencia. El resultado contiene el filtro y sus valores. Protegerlo y tratarlo como datos.
+
+HTTP 400 indica formato, tipo, condición o campo inválido. HTTP 401 indica credencial ausente o inválida. Una credencial solo de productor no habilita esta lectura. Un fallo de servicio deja la población sin comprobar. La consulta puede recorrer todos los candidatos de los tipos seleccionados en este piloto. El límite controla el número de resultados, no el trabajo de exploración. Medir a escala y aislar por recurso antes de ampliar el acceso. Sin cambios de almacenamiento. Un servicio anterior carece de esta operación.

@@ -5,6 +5,8 @@ import re
 from contextlib import closing
 from uuid import uuid4
 
+import find_adapter
+import find_application
 import around_adapter
 import around_application
 import locations
@@ -79,7 +81,7 @@ def catalog(db, version=None):
                 capabilities={"primitives": list(PRIMITIVES), "rules": False, "locations": True, "declared_keys": True,
                               "type_profiles": True, "batches": True, "content_review": True,
                               "withdrawal_review": True, "derived_readings": True, "reading_references": True,
-                              "around": True},
+                              "around": True, "find": True},
                 **json.loads(row["document"]))
 
 
@@ -191,6 +193,14 @@ class Knowledge:
             revision_adapter.install(db)
             if not db.execute("SELECT 1 FROM catalog").fetchone():
                 publish(db, 1, INITIAL, "v1")
+
+    def find(self, data):
+        with closing(self.memory.connect()) as db, db:
+            db.execute("BEGIN")
+            current = catalog(db)
+            result = find_application.read(find_adapter.parse(data), find_adapter.SQLitePopulation(db),
+                                           find_adapter.definitions(current))
+            return dict(version=current["version"], query=data, **result)
 
     def get(self, data):
         with closing(self.memory.connect()) as db, db:
