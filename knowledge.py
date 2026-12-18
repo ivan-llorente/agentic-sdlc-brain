@@ -10,6 +10,7 @@ import key_adapter
 import catalog_adapter
 import batch_adapter
 import revision_adapter
+import withdrawal_adapter
 from identity_domain import TimeCut
 from memory import Conflict, TRANSITIONS, now
 from vocabulary import INITIAL, PRIMITIVES, exact, field, index, validate_values
@@ -71,7 +72,8 @@ def catalog(db, version=None):
         raise Missing()
     return dict(version=row["version"], source=row["source"], created=row["created"],
                 capabilities={"primitives": list(PRIMITIVES), "rules": False, "locations": True, "declared_keys": True,
-                              "type_profiles": True, "batches": True, "content_review": True},
+                              "type_profiles": True, "batches": True, "content_review": True,
+                              "withdrawal_review": True},
                 **json.loads(row["document"]))
 
 
@@ -176,7 +178,7 @@ class Knowledge:
     def __init__(self, memory):
         self.memory = memory
         with closing(memory.connect()) as db, db:
-            db.executescript(DDL + locations.DDL + key_adapter.DDL + batch_adapter.DDL)
+            db.executescript(DDL + locations.DDL + key_adapter.DDL + batch_adapter.DDL + withdrawal_adapter.DDL)
             revision_adapter.install(db)
             if not db.execute("SELECT 1 FROM catalog").fetchone():
                 publish(db, 1, INITIAL, "v1")
@@ -240,7 +242,13 @@ class Knowledge:
                     batch_adapter.add_provenance(db, obj)
                     pending.append(obj)
                 result = {"items": pending + list(links(db)), "moves": list(locations.pending(db))}
-                changes = list(revision_adapter.pending(db, index(catalog(db)["concepts"])))
+                concepts = index(catalog(db)["concepts"])
+                withdrawals = list(withdrawal_adapter.pending(db, concepts, links))
+                if withdrawals:
+                    for withdrawal in withdrawals:
+                        batch_adapter.add_provenance(db, withdrawal)
+                    result["withdrawals"] = withdrawals
+                changes = list(revision_adapter.pending(db, concepts))
                 if changes:
                     for change in changes:
                         batch_adapter.add_provenance(db, change)
@@ -262,6 +270,7 @@ class Knowledge:
         with closing(self.memory.connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
             key_adapter.enable_writer(db)
+            db.create_function("supports_withdrawal_review", 0, lambda: 1)
             db.create_function("supports_content_review", 0, lambda: 1)
             db.create_function("supports_batches", 0, lambda: 1)
             db.create_function("supports_type_profiles", 0, lambda: 1)
@@ -280,6 +289,8 @@ class Knowledge:
             received = now()
             if path == "batches":
                 result = batch_adapter.submit(db, data, actor, current, received)
+            elif path == "review" and "impact" in data:
+                result = withdrawal_adapter.review(db, data, index(current["concepts"]), actor, received, links)
             elif path == "review" and "base" in data:
                 result = revision_adapter.review(db, data, index(current["concepts"]), actor, received)
             elif path == "catalog":

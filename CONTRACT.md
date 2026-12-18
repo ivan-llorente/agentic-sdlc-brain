@@ -189,7 +189,7 @@ Si `GET /v2/catalog` anuncia `capabilities.batches`, enviar un documento JSON de
 ```
 
 - Una intención por `request_id`, proyecto y canal. Conservar el documento original de forma segura antes del primer envío. `producer` y `source_revision` son declaraciones obligatorias. `work` y `observed_at` son opcionales. Usar fecha ISO con segundos y zona. El Brain convierte a UTC, registra aparte la hora de recepción y asigna el actor local desde la credencial. No se admiten permisos, aprobaciones ni identidad de usuario en el cuerpo.
-- Incluir una lista no vacía de altas con identidad declarada en el mismo ámbito. Omitir `repository` para organización. Para repositorio, el ID debe coincidir con la propiedad de cada ficha. Cada entrada lleva exactamente tipo, título, fuente y valores. Se rechazan claves repetidas dentro del lote, también para fichas únicas. Las propuestas de envíos distintos pueden competir, con control de unicidad al confirmar. No se sobrescriben fichas vigentes. No se admiten citas simbólicas, traslados, retiradas, sustituciones ni marcas de lectura.
+- Incluir una lista no vacía de propuestas con identidad declarada en el mismo ámbito. Omitir `repository` para organización. Para repositorio, el ID debe coincidir con la propiedad de cada ficha. Cada alta lleva exactamente tipo, título, fuente y valores. Se rechazan claves repetidas dentro del lote, también para fichas únicas. Las propuestas de envíos distintos pueden competir, con control de unicidad al confirmar. No se sobrescriben fichas vigentes. No se admiten citas simbólicas, traslados, sustituciones ni marcas de lectura.
 - Usar únicamente datos autorizados. En este canal se rechazan formas comunes de credenciales, correos y conexiones con contraseña. Es un filtro heurístico de los textos recibidos. Puede rechazar ejemplos legítimos y omitir otros secretos. Revisar y minimizar en origen. El almacenamiento local conserva los valores.
 - En HTTP 200, además de proyecto y esquema, se devuelve `receipt` con `batch_id`, `request_id`, versión de catálogo, `received_at` e `items` en orden con `position` desde 1, UUID `id` y revisión inicial 1. `replayed` indica si se recuperó un recibo existente. El recibo acredita recepción, incluso si una propuesta fue descartada después. La primera escritura guarda lote, fichas pendientes, procedencia, transiciones y recibo en una transacción. Los reintentos se registran sin crear fichas. Para JSON equivalente se ignora el orden de las propiedades, pero importa el de las fichas.
 - HTTP 400 rechaza la petición. Los rechazos del lote incluyen `error: "batch_rejected"`, código `reason` y `position` del elemento o null para el envío completo. Los errores generales de formato pueden preceder a esa validación. HTTP 409 indica catálogo desactualizado o intención reutilizada con otra carga. Conciliar antes de enviar cambios. Si falta respuesta o falla el servicio, repetir el mismo cuerpo en el mismo canal. No generar una clave nueva al reintentar.
@@ -208,3 +208,26 @@ La cuenta revisora ve `changes` en `GET /v2/pending` cuando hay cambios visibles
 El detalle `GET /v2/items?id=UUID` ofrece al revisor el historial de contenido `history` si hay varias versiones. Cada versión conserva su fuente, catálogo, evidencia, actor, fecha y procedencia disponible. Los vínculos siguen sujetos a las revisiones citadas. El contexto con known_at puede reconstruir el vínculo anterior si ambos extremos y el vínculo siguen autorizados. Para citar la versión nueva, proponer otro vínculo. Retirar oculta también las consultas históricas. Confirmar contenido de tipo norm no crea ni activa una obligación.
 
 Respaldar la base con el servicio detenido antes de abrirla con el servidor nuevo. La migración transaccional conserva los extremos previos y permite varios por UUID. Tras la primera propuesta de cambio, los servidores anteriores quedan limitados a lecturas compatibles. Pueden leer la última ficha y su procedencia, pero desconocen cambios pendientes e historial. Usar el servidor y el portal actualizados para revisar.
+
+## Proponer una retirada por clave
+
+Con `capabilities.withdrawal_review`, un miembro de `POST /v2/batches` puede identificar una ficha vigente mediante tipo y clave exacta. Para el inventario único usar `"single":true` en lugar de `key`. Obtener `base` por lectura previa, tomando UUID y revisión de la ficha vigente. El ámbito lo fija el envío. El ejemplo usa las declaraciones anteriores y una identidad de muestra.
+
+```json
+{
+  "request_id":"scan-19","version":2,"producer":"api-indexer",
+  "source_revision":"cc83ab","repository":"acme/web",
+  "items":[{"operation":"withdraw","type":"route",
+            "key":{"method":"GET","pattern":"/drafts"},
+            "base":{"id":"11c903b5-de41-43ba-a6bd-0fe6443b0ae7","revision":2},
+            "reason":"Ruta eliminada del contrato","source":"Revisión 84"}]
+}
+```
+
+Motivo y fuente son obligatorios, hasta 300 caracteres cada uno. Una ausencia en un inventario incompleto no prueba una retirada. No se infieren cambios por omisión. Las altas, revisiones y retiradas pueden convivir si sus claves son distintas. Un fallo rechaza todo el lote. El recibo identifica propuestas independientes, sin retirar nada.
+
+Solo la cuenta revisora recibe `withdrawals` en `GET /v2/pending` cuando hay propuestas visibles. Revisar la ficha actual, ámbito, base, motivo, procedencia y vínculos visibles. Enviar a `POST /v2/review` los campos `request_id`, `version` del catálogo vigente, `id` y `revision` de la **propuesta**, `base`, `impact` y `state` con valor `withdrawn` o `dismissed`. Copiar la huella opaca `impact` de la bandeja. Al confirmar se revalidan la identidad, revisión, visibilidad y huella de la ficha y sus vínculos en la misma transacción. Un 409 exige volver a consultar. Una base obsoleta de la misma ficha aún visible solo permite descartar.
+
+La confirmación devuelve el UUID de la ficha, revisión siguiente, estado y UUID de propuesta. La clave queda libre para una nueva alta con otro UUID. Se ocultan la ficha y sus vínculos incluso en consultas históricas. El descarte conserva la ficha y devuelve UUID, revisión y estado de la propuesta. Conservar la petición original para recuperar un recibo perdido. El registro privado local conserva evidencia, decisiones y huella. Proteger también la base y sus copias.
+
+Las propuestas no cambian la retirada directa por UUID ya disponible para revisión local. Tras la primera propuesta de retirada, un servidor anterior desconoce la cola y no puede escribir transiciones v2. Volver a la versión compatible para operar.

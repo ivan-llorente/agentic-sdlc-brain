@@ -83,9 +83,37 @@ class Proposal:
 
 
 @dataclass(frozen=True)
+class Withdrawal:
+    key: LogicalKey
+    base: "Base"
+    reason: str
+    source: str
+
+    @classmethod
+    def prepare(cls, declaration: Declaration, origin: Origin, fields: dict, position: int):
+        selector = "single" if declaration.cardinality == "one" else "key"
+        if (set(fields) != {"operation", "type", "base", "reason", "source", selector}
+                or fields["operation"] != "withdraw"
+                or (selector == "single" and fields[selector] is not True)):
+            raise Rejection("invalid_item", position)
+        safe(fields["reason"], 300, position)
+        safe(fields["source"], 300, position)
+        if bool(declaration.repository_field) != (origin.repository is not None):
+            raise Rejection("wrong_scope", position)
+        try:
+            key = declaration.resolve(fields.get("key", {}), origin.repository)
+        except ValueError:
+            raise Rejection("invalid_key", position) from None
+        for _, value in key.parts:
+            if isinstance(value, str):
+                safe(value, 500, position)
+        return cls(key, Base.parse(fields["base"], position), fields["reason"], fields["source"])
+
+
+@dataclass(frozen=True)
 class Batch:
     origin: Origin
-    proposals: tuple[Proposal, ...]
+    proposals: tuple[Proposal | Withdrawal, ...]
 
     def __post_init__(self):
         if not self.proposals:
@@ -121,10 +149,10 @@ class Current:
     location: tuple[str, str] | None = None
 
 
-def applicable(proposal: Proposal, current: Current | None) -> bool:
+def applicable(proposal: Proposal | Withdrawal, current: Current | None) -> bool:
     if current is None or proposal.base != current.base or proposal.key != current.key:
         return False
-    if current.location:
+    if current.location and isinstance(proposal, Proposal):
         field, value = current.location
         return proposal.values.get(field) == value
     return True
@@ -138,5 +166,16 @@ def decide(proposal: Proposal, current: Current | None, state: str) -> Base | No
     if state == "dismissed":
         return None
     if state != "confirmed" or not applicable(proposal, current):
+        raise Outdated()
+    return Base(current.base.subject, current.base.revision + 1)
+
+
+def decide_withdrawal(proposal: Withdrawal, current: Current | None, state: str,
+                      seen: str, impact: str) -> Base | None:
+    if current is None or proposal.base.subject != current.base.subject or proposal.key != current.key:
+        raise Outdated()
+    if state == "dismissed":
+        return None
+    if state != "withdrawn" or seen != impact or not applicable(proposal, current):
         raise Outdated()
     return Base(current.base.subject, current.base.revision + 1)

@@ -64,3 +64,5 @@ Con el catálogo actualizado, la [lectura por clave declarada](CONTRACT.md#consu
 [Origen, cardinalidad y referencias](CONTRACT.md#origen-cardinalidad-y-referencias) incluye un catálogo de ejemplo con un inventario único por repositorio y varias rutas. Publicar las declaraciones ampliadas requiere un escritor actualizado. El servicio aún no ejecuta la sincronización de un inventario ni resuelve las citas declaradas.
 
 El [contrato de lotes](CONTRACT.md#lotes-de-propuestas) permite proponer varias fichas de un ámbito con una sola intención. La persona responsable revisa cada una desde el portal actualizado. Antes del primer lote, comprobar el procedimiento de retorno de versión.
+
+Si una práctica confirma que una ficha dejó de existir, puede [proponer su retirada por clave](CONTRACT.md#proponer-una-retirada-por-clave). La ficha permanece visible hasta la decisión humana. Ejecuta `python3 -B -m unittest test_withdrawals` para comprobar los límites de la retirada.

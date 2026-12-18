@@ -4,7 +4,8 @@ from uuid import uuid4
 
 import batch_application
 import revision_adapter
-from batch_domain import Origin, Rejection, safe
+import withdrawal_adapter
+from batch_domain import Origin, Rejection, Withdrawal, safe
 from key_adapter import declaration
 from locations import instant
 from vocabulary import index, validate_values
@@ -65,13 +66,20 @@ class SQLiteStaging:
         for pos, item in enumerate(batch.proposals, 1):
             subject = str(uuid4())
             self.db.execute("INSERT INTO assertion VALUES(?,?,?)", (subject, self.version, item.source))
+            withdrawing = isinstance(item, Withdrawal)
+            title, values = ("withdraw", dict(item.key.parts)) if withdrawing else (item.title, item.values)
             self.db.execute("INSERT INTO fact VALUES(?,?,?,?,?)",
-                            (subject, self.version, item.key.kind, item.title, json.dumps(item.values)))
+                            (subject, self.version, item.key.kind, title, json.dumps(values)))
             self.db.execute("INSERT INTO submission_item VALUES(?,?,?,?)", (batch_id, pos, subject, self.version))
-            if item.base:
+            state = "pending"
+            if withdrawing:
+                state = "proposed_withdrawal"
+                withdrawal_adapter.stage(self.db, subject, item)
+            elif item.base:
+                state = "proposed_change"
                 revision_adapter.stage(self.db, subject, item.base)
             self.db.execute("INSERT INTO transition_log VALUES(?,1,?,?,?)",
-                            (subject, "proposed_change" if item.base else "pending", self.actor, self.received))
+                            (subject, state, self.actor, self.received))
             items.append(dict(id=subject, position=pos, revision=1))
         return dict(batch_id=batch_id, request_id=self.request, received_at=self.received,
                     version=self.version, items=items)
