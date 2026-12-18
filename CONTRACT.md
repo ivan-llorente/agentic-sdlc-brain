@@ -11,6 +11,7 @@ Respuesta correcta HTTP 200 con `schema: 2`, `project` y los campos indicados. L
 | GET /v2/items | Ambos. Lista de fichas confirmadas, incluidas las decisiones v1. |
 | GET /v2/items?id=UUID | Ambos. Devuelve `item` y `links`. Cada vínculo indica `direction` (out/in), identificadores, revisiones, catálogo, fuente y ficha del otro extremo en `other`. |
 | POST /v2/items | Ambos. Propone una ficha con `type`, `title`, `values` y `source`. |
+| POST /v2/batches | Ambos. Propone un lote íntegro de altas y devuelve su recibo. |
 | POST /v2/links | Ambos. Propone un vínculo con `type`, `origin`, `target` y `source`. Cada extremo es un objeto con `id` y `revision` confirmados. |
 | POST /v2/get | Ambos. Lee por clave o por selector explícito de ficha única. |
 | POST /v2/context | Ambos. Lectura desde objetos de la tarea en dos pasos. |
@@ -165,3 +166,33 @@ Si el catálogo anuncia `capabilities.type_profiles`, el revisor puede publicar 
 - **Evolución.** Se admiten propiedades opcionales compatibles y referencias opcionales añadidas al final de la lista. El servidor conserva la representación inicial de la identidad aunque el editor explicite el valor predeterminado `many`. Solo explicitarlo es un cambio vacío (400). Conservar origen, identidad, criterio de nombre y campos de referencia ya publicados, incluidos sus destinos y su orden. Para cambiar significado hace falta una migración o un tipo nuevo. Consultar versiones anteriores con `GET /v2/catalog?version=N`. Las capacidades indican el soporte del servidor actual.
 
 Antes de publicar una declaración ampliada, guardar una copia privada con el servicio detenido. El formato protege frente a escrituras v2 de servidores que solo conocen las claves. Estos conservan la lectura de las fichas anteriores. Al retroceder, usar solo lectores compatibles y volver al servidor actualizado antes de escribir. No restaurar una copia sobre cambios posteriores.
+
+## Lotes de propuestas
+
+Si `GET /v2/catalog` anuncia `capabilities.batches`, enviar un documento JSON de hasta 64 KiB a `POST /v2/batches`. Ambos canales autenticados pueden proponer. Ejemplo tras publicar el catálogo de inventario y rutas del apartado anterior.
+
+```json
+{
+  "version": 2, "request_id": "scan-18",
+  "producer": "api-indexer", "source_revision": "a81c92",
+  "repository": "acme/web", "observed_at": "2026-03-08T10:15:00Z",
+  "work": {"system":"board","id":"T17"},
+  "items": [
+    {"type":"inventory","title":"Inventario de arquitectura","source":"Manifiesto de servicios",
+     "values":{"repo":"acme/web"}},
+    {"type":"route","title":"Listar borradores","source":"API v3",
+     "values":{"method":"GET","pattern":"/drafts","repo":"acme/web"}},
+    {"type":"route","title":"Crear borrador","source":"API v3",
+     "values":{"method":"POST","pattern":"/drafts","repo":"acme/web"}}
+  ]
+}
+```
+
+- Una intención por `request_id`, proyecto y canal. Conservar el documento original de forma segura antes del primer envío. `producer` y `source_revision` son declaraciones obligatorias. `work` y `observed_at` son opcionales. Usar fecha ISO con segundos y zona. El Brain convierte a UTC, registra aparte la hora de recepción y asigna el actor local desde la credencial. No se admiten permisos, aprobaciones ni identidad de usuario en el cuerpo.
+- Incluir una lista no vacía de altas con identidad declarada en el mismo ámbito. Omitir `repository` para organización. Para repositorio, el ID debe coincidir con la propiedad de cada ficha. Cada entrada lleva exactamente tipo, título, fuente y valores. Se rechazan claves repetidas dentro del lote, también para fichas únicas. Las propuestas de envíos distintos pueden competir, con control de unicidad al confirmar. No se sobrescriben fichas vigentes. No se admiten citas simbólicas, traslados, retiradas, sustituciones ni marcas de lectura.
+- Usar únicamente datos autorizados. En este canal se rechazan formas comunes de credenciales, correos y conexiones con contraseña. Es un filtro heurístico de los textos recibidos. Puede rechazar ejemplos legítimos y omitir otros secretos. Revisar y minimizar en origen. El almacenamiento local conserva los valores.
+- En HTTP 200, además de proyecto y esquema, se devuelve `receipt` con `batch_id`, `request_id`, versión de catálogo, `received_at` e `items` en orden con `position` desde 1, UUID `id` y revisión inicial 1. `replayed` indica si se recuperó un recibo existente. El recibo acredita recepción, incluso si una propuesta fue descartada después. La primera escritura guarda lote, fichas pendientes, procedencia, transiciones y recibo en una transacción. Los reintentos se registran sin crear fichas. Para JSON equivalente se ignora el orden de las propiedades, pero importa el de las fichas.
+- HTTP 400 rechaza la petición. Los rechazos del lote incluyen `error: "batch_rejected"`, código `reason` y `position` del elemento o null para el envío completo. Los errores generales de formato pueden preceder a esa validación. HTTP 409 indica catálogo desactualizado o intención reutilizada con otra carga. Conciliar antes de enviar cambios. Si falta respuesta o falla el servicio, repetir el mismo cuerpo en el mismo canal. No generar una clave nueva al reintentar.
+- La revisión local ve `batch` en cada ficha pendiente y en el detalle confirmado por UUID. Incluye posición, tamaño, procedencia, actor y ambas fechas cuando constan. Las lecturas ordinarias omiten estos metadatos. Cada decisión de revisión afecta a una ficha. Ni el lote ni la confirmación activan reglas.
+
+Guardar una copia con el servicio detenido antes de usar lotes. Tras el primero, usar el servidor anterior solo para lecturas compatibles. SQLite bloquea las escrituras v2 de fichas, vínculos y revisiones que requieren un escritor actualizado. El servidor previo no presenta la procedencia común. Volver al actual antes de revisar. Actualizar también el portal. La protección de formato no es un control de acceso al archivo.

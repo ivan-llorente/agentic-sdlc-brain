@@ -62,3 +62,5 @@ Las reglas de identidad y tiempo están en `identity_domain.py`. Los casos de us
 Con el catálogo actualizado, la [lectura por clave declarada](CONTRACT.md#consultar-por-clave-declarada) permite consultar una ficha sin conocer su UUID. Para crear o ampliar estos tipos usa el contrato de revisión de la API. El formulario actual no edita la declaración de identidad.
 
 [Origen, cardinalidad y referencias](CONTRACT.md#origen-cardinalidad-y-referencias) incluye un catálogo de ejemplo con un inventario único por repositorio y varias rutas. Publicar las declaraciones ampliadas requiere un escritor actualizado. El servicio aún no ejecuta la sincronización de un inventario ni resuelve las citas declaradas.
+
+El [contrato de lotes](CONTRACT.md#lotes-de-propuestas) permite proponer varias fichas de un ámbito con una sola intención. La persona responsable revisa cada una desde el portal actualizado. Antes del primer lote, comprobar el procedimiento de retorno de versión.

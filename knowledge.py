@@ -8,6 +8,7 @@ from uuid import uuid4
 import locations
 import key_adapter
 import catalog_adapter
+import batch_adapter
 from identity_domain import TimeCut
 from memory import Conflict, TRANSITIONS, now
 from vocabulary import INITIAL, PRIMITIVES, exact, field, index, validate_values
@@ -98,7 +99,7 @@ def catalog(db, version=None):
         raise Missing()
     return dict(version=row["version"], source=row["source"], created=row["created"],
                 capabilities={"primitives": list(PRIMITIVES), "rules": False, "locations": True, "declared_keys": True,
-                              "type_profiles": True},
+                              "type_profiles": True, "batches": True},
                 **json.loads(row["document"]))
 
 
@@ -203,7 +204,7 @@ class Knowledge:
     def __init__(self, memory):
         self.memory = memory
         with closing(memory.connect()) as db, db:
-            db.executescript(DDL + locations.DDL + key_adapter.DDL)
+            db.executescript(DDL + locations.DDL + key_adapter.DDL + batch_adapter.DDL)
             if not db.execute("SELECT 1 FROM catalog").fetchone():
                 publish(db, 1, INITIAL, "v1")
 
@@ -237,6 +238,8 @@ class Knowledge:
             if path == "items" and set(params) == {"id"}:
                 key = params["id"]
                 record = visible(db, key)
+                if reviewer:
+                    batch_adapter.add_provenance(db, record)
                 response = {"item": record, "links": list(links(db, key))}
                 if "location" in record:
                     row = db.execute("SELECT * FROM visible_item WHERE id=?", (key,)).fetchone()
@@ -255,12 +258,13 @@ class Knowledge:
                     name, valid = obj.pop("property"), obj.pop("valid_from")
                     if name:
                         obj["location"] = dict(field=name, valid_from=valid)
+                    batch_adapter.add_provenance(db, obj)
                     pending.append(obj)
                 return {"items": pending + list(links(db)), "moves": list(locations.pending(db))}
             raise ValueError("route")
 
     def write(self, path, data, reviewer):
-        if path not in {"catalog", "items", "links", "moves", "review"}:
+        if path not in {"catalog", "items", "links", "moves", "review", "batches"}:
             raise ValueError("route")
         if path in {"catalog", "review"} and not reviewer:
             raise PermissionError()
@@ -273,6 +277,7 @@ class Knowledge:
         with closing(self.memory.connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
             key_adapter.enable_writer(db)
+            db.create_function("supports_batches", 0, lambda: 1)
             db.create_function("supports_type_profiles", 0, lambda: 1)
             prior = db.execute("SELECT * FROM receipt WHERE actor=? AND request_id=?",
                                (actor, request)).fetchone()
@@ -280,12 +285,16 @@ class Knowledge:
                 if prior["digest"] != digest:
                     raise Conflict()
                 db.execute("INSERT INTO request_attempt VALUES(?,?,?,1)", (actor, request, now()))
-                return json.loads(prior["response"])
+                result = json.loads(prior["response"])
+                return dict(receipt=result, replayed=True) if path == "batches" else result
             current = catalog(db)
             version = data["version"]
             if type(version) is not int or version != current["version"]:
                 raise Conflict()
-            if path == "catalog":
+            received = now()
+            if path == "batches":
+                result = batch_adapter.submit(db, data, actor, current, received)
+            elif path == "catalog":
                 exact(data, "request_id version concepts relations source")
                 base = {k: current[k] for k in ("concepts", "relations")}
                 source = field(data, "source", 300)
@@ -298,6 +307,6 @@ class Knowledge:
                 db.execute("INSERT INTO transition_log VALUES(?,?,?,?,?)",
                            (result["id"], result["revision"], result["state"], actor, now()))
             db.execute("INSERT INTO receipt VALUES(?,?,?,?,?,?)",
-                       (actor, request, digest, path, json.dumps(result), now()))
-            db.execute("INSERT INTO request_attempt VALUES(?,?,?,0)", (actor, request, now()))
-            return result
+                       (actor, request, digest, path, json.dumps(result), received))
+            db.execute("INSERT INTO request_attempt VALUES(?,?,?,0)", (actor, request, received))
+            return dict(receipt=result, replayed=False) if path == "batches" else result
