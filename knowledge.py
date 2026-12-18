@@ -10,6 +10,7 @@ import key_adapter
 import catalog_adapter
 import batch_adapter
 import revision_adapter
+import reading_adapter
 import withdrawal_adapter
 from identity_domain import TimeCut
 from memory import Conflict, TRANSITIONS, now
@@ -73,7 +74,7 @@ def catalog(db, version=None):
     return dict(version=row["version"], source=row["source"], created=row["created"],
                 capabilities={"primitives": list(PRIMITIVES), "rules": False, "locations": True, "declared_keys": True,
                               "type_profiles": True, "batches": True, "content_review": True,
-                              "withdrawal_review": True},
+                              "withdrawal_review": True, "derived_readings": True},
                 **json.loads(row["document"]))
 
 
@@ -139,6 +140,8 @@ def review(db, data):
     if (type(data["revision"]) is not int or data["revision"] != row["revision"]
             or data["state"] not in TRANSITIONS.get(row["state"], ())):
         raise Conflict()
+    if db.execute("SELECT 1 FROM reading_member WHERE subject=?", (key,)).fetchone():
+        raise Conflict()
     if data["state"] == "confirmed":
         locations.check_review(db, key)
     link = db.execute("SELECT * FROM edge WHERE id=?", (key,)).fetchone()
@@ -178,7 +181,7 @@ class Knowledge:
     def __init__(self, memory):
         self.memory = memory
         with closing(memory.connect()) as db, db:
-            db.executescript(DDL + locations.DDL + key_adapter.DDL + batch_adapter.DDL + withdrawal_adapter.DDL)
+            db.executescript(DDL + locations.DDL + key_adapter.DDL + batch_adapter.DDL + withdrawal_adapter.DDL + reading_adapter.DDL)
             revision_adapter.install(db)
             if not db.execute("SELECT 1 FROM catalog").fetchone():
                 publish(db, 1, INITIAL, "v1")
@@ -200,6 +203,8 @@ class Knowledge:
                 if version is not None and not 1 <= version <= 2**53 - 1:
                     raise ValueError("version")
                 return catalog(db, version)
+            if path == "readings" and not params:
+                return dict(readings=reading_adapter.latest(db))
             if path == "items" and not params:
                 rows = db.execute("SELECT * FROM visible_item ORDER BY title,id")
                 return {"items": [obj for row in rows if (obj := locations.project(db, row))]}
@@ -243,6 +248,9 @@ class Knowledge:
                     pending.append(obj)
                 result = {"items": pending + list(links(db)), "moves": list(locations.pending(db))}
                 concepts = index(catalog(db)["concepts"])
+                readings = reading_adapter.latest(db)
+                if readings:
+                    result["readings"] = readings
                 withdrawals = list(withdrawal_adapter.pending(db, concepts, links))
                 if withdrawals:
                     for withdrawal in withdrawals:
@@ -256,10 +264,13 @@ class Knowledge:
                 return result
             raise ValueError("route")
 
-    def write(self, path, data, reviewer):
-        if path not in {"catalog", "items", "links", "moves", "review", "batches"}:
+    def write(self, path, data, reviewer, *, producer_token=None):
+        if path not in {"catalog", "items", "links", "moves", "review", "batches", "integrations"}:
             raise ValueError("route")
-        if path in {"catalog", "review"} and not reviewer:
+        if path in {"catalog", "review", "integrations"} and not reviewer:
+            raise PermissionError()
+        snapshot = path == "batches" and "snapshot" in data
+        if producer_token is not None and (not snapshot or reviewer):
             raise PermissionError()
         actor = "local-reviewer" if reviewer else "client"
         request = data["request_id"]
@@ -270,6 +281,10 @@ class Knowledge:
         with closing(self.memory.connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
             key_adapter.enable_writer(db)
+            db.create_function("supports_readings", 0, lambda: 1)
+            if snapshot:
+                grant = reading_adapter.authorize(self.memory, producer_token, data)
+                actor = "producer/" + grant[0].producer
             db.create_function("supports_withdrawal_review", 0, lambda: 1)
             db.create_function("supports_content_review", 0, lambda: 1)
             db.create_function("supports_batches", 0, lambda: 1)
@@ -279,6 +294,8 @@ class Knowledge:
             if prior:
                 if prior["digest"] != digest:
                     raise Conflict()
+                if snapshot:
+                    reading_adapter.verify(data, grant[1])
                 db.execute("INSERT INTO request_attempt VALUES(?,?,?,1)", (actor, request, now()))
                 result = json.loads(prior["response"])
                 return dict(receipt=result, replayed=True) if path == "batches" else result
@@ -287,7 +304,11 @@ class Knowledge:
             if type(version) is not int or version != current["version"]:
                 raise Conflict()
             received = now()
-            if path == "batches":
+            if snapshot:
+                result = reading_adapter.submit(db, data, actor, current, received, grant)
+            elif path == "integrations":
+                result = reading_adapter.integration(db, data, actor, received)
+            elif path == "batches":
                 result = batch_adapter.submit(db, data, actor, current, received)
             elif path == "review" and "impact" in data:
                 result = withdrawal_adapter.review(db, data, index(current["concepts"]), actor, received, links)

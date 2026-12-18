@@ -37,6 +37,9 @@ class PublishedTypes:
         entry = self.concepts.get(kind)
         return declaration(entry) if entry else None
 
+    def derived(self, kind):
+        return self.concepts.get(kind, {}).get("origin") == "derived"
+
     def validate(self, kind, values):
         validate_values(self.concepts[kind], values)
 
@@ -50,6 +53,8 @@ class SQLiteStaging:
         self.received = received
 
     def current(self, proposal):
+        if self.db.execute("SELECT 1 FROM reading_member WHERE subject=?", (proposal.base.subject,)).fetchone():
+            return None
         return revision_adapter.lookup(self.db, proposal)
 
     def stage(self, batch):

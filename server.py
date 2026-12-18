@@ -55,8 +55,11 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(200, (self.server.ui / filename).read_bytes(), mime)
         auth = self.headers.get("Authorization", "").encode("latin1")
         reviewer = secrets.compare_digest(auth, b"Bearer " + self.server.reviewer.encode())
+        producer_token = None
         if not reviewer and not secrets.compare_digest(auth, b"Bearer " + self.server.client.encode()):
-            return self.reply(401, {"error": "authorization"})
+            if path.path != "/v2/batches" or get or not auth.startswith(b"Bearer "):
+                return self.reply(401, {"error": "authorization"})
+            producer_token = auth[7:].decode("ascii")
         memory = self.server.memory
         if not get:
             length = int(self.headers.get("Content-Length", "0"))
@@ -78,7 +81,7 @@ class Handler(BaseHTTPRequestHandler):
             elif operation == "context" and not path.query:
                 result = context(memory, payload, self.headers.get("X-Context-Snapshot"))
             elif not path.query:
-                result = store.write(operation, payload, reviewer)
+                result = store.write(operation, payload, reviewer, producer_token=producer_token)
             else:
                 raise ValueError("query")
             return self.reply(200, {"schema": 2, "project": memory.project, **result})

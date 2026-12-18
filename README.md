@@ -66,3 +66,5 @@ Con el catálogo actualizado, la [lectura por clave declarada](CONTRACT.md#consu
 El [contrato de lotes](CONTRACT.md#lotes-de-propuestas) permite proponer varias fichas de un ámbito con una sola intención. La persona responsable revisa cada una desde el portal actualizado. Antes del primer lote, comprobar el procedimiento de retorno de versión.
 
 Si una práctica confirma que una ficha dejó de existir, puede [proponer su retirada por clave](CONTRACT.md#proponer-una-retirada-por-clave). La ficha permanece visible hasta la decisión humana. Ejecuta `python3 -B -m unittest test_withdrawals` para comprobar los límites de la retirada.
+
+Las [lecturas técnicas completas](CONTRACT.md#lecturas-técnicas-completas) requieren un permiso explícito por productor, repositorio, tipo y manifiesto revisado. En el portal de revisión aparecen junto con la última integración conocida. Una lectura vacía y un fallo de lectura tienen efectos distintos. Antes de probar el envío, consultar los límites de autorización local, el respaldo y la vuelta a la versión anterior.

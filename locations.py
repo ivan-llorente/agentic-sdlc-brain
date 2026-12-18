@@ -98,6 +98,10 @@ def project(db, row, valid_at=None, known_at=None):
                 return None
             obj.update(revision=version["revision"], version=version["version"], title=version["title"],
                        source=version["source"], values=json.loads(version["attributes"]))
+    member = db.execute("SELECT reading_id FROM reading_member WHERE subject=? AND revision=?",
+                        (obj["id"], obj["revision"])).fetchone()
+    if member:
+        obj["reading"] = member["reading_id"]
     try:
         current = load_history(db, row).resolve(cut)
     except ContinuityConflict:

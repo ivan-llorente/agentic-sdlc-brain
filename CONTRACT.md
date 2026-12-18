@@ -231,3 +231,52 @@ Solo la cuenta revisora recibe `withdrawals` en `GET /v2/pending` cuando hay pro
 La confirmación devuelve el UUID de la ficha, revisión siguiente, estado y UUID de propuesta. La clave queda libre para una nueva alta con otro UUID. Se ocultan la ficha y sus vínculos incluso en consultas históricas. El descarte conserva la ficha y devuelve UUID, revisión y estado de la propuesta. Conservar la petición original para recuperar un recibo perdido. El registro privado local conserva evidencia, decisiones y huella. Proteger también la base y sus copias.
 
 Las propuestas no cambian la retirada directa por UUID ya disponible para revisión local. Tras la primera propuesta de retirada, un servidor anterior desconoce la cola y no puede escribir transiciones v2. Volver a la versión compatible para operar.
+
+## Lecturas técnicas completas
+
+`derived_readings` habilita el reemplazo de un conjunto de hechos técnicos mediante `POST /v2/batches`. El cliente de propuestas y la cuenta de revisión carecen de este permiso. El operador del proyecto autoriza una lectura acotada y completa de un productor. Se requieren una credencial propia y una atestación exacta. La misma lectura no debe fragmentarse para superar 64 KiB.
+
+```json
+{
+  "version": 2, "request_id": "read-2", "producer": "routes",
+  "repository": "sample/web", "source_revision": "c2",
+  "snapshot": {"type": "route", "complete": true, "generation": 1, "count": 1},
+  "items": [
+    {"type": "route", "title": "Borradores", "source": "Contrato c2",
+     "values": {"repo": "sample/web", "method": "GET", "path": "/drafts"}}
+  ]
+}
+```
+
+El catálogo vigente debe declarar el tipo con identidad de repositorio y `origin: "derived"`. Usar los campos de su definición. Todos los elementos del conjunto son del mismo tipo y repositorio. Rechazar operaciones de revisión, retiradas individuales y claves duplicadas. Aplicar los mismos filtros de contenido de lotes. La generación de partida es 0 para el primer conjunto de ese proyecto, productor, repositorio y tipo. Las siguientes lecturas declaran el número de la última generación aceptada de ese conjunto. Los identificadores de revisión son opacos. Un vacío intencional requiere `items: []`, recuento 0 y la misma evidencia de completitud.
+
+### Permiso local por lectura
+
+Antes de autorizar, contrastar externamente la revisión, el alcance, el número de elementos y el contenido exacto del manifiesto con un informe de lectura completa del productor de confianza. Si se omitieron archivos, faltan permisos o no se dispone del informe, no emitir permiso. La marca acredita la recepción de ese conjunto. La aplicación no verifica la fuente ni deduce completitud de la cantidad.
+
+El operador genera una credencial dedicada con `secrets.token_urlsafe(32)` en Python y la entrega al productor por un canal privado. Usar `Authorization: Bearer` con esa credencial para este envío exclusivamente. Guardar solo la huella SHA-256 hexadecimal minúscula del token ASCII en el permiso. Obtener la huella del contenido revisado de manera independiente, por ejemplo con Python sobre el objeto JSON validado, sin claves duplicadas.
+
+```python
+import hashlib, json
+canonical = json.dumps(request, sort_keys=True, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
+digest = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+```
+
+Publicar por sustitución atómica el archivo privado `derived.json` dentro del directorio de datos 0700. Ejemplo de forma con marcadores ficticios.
+
+```json
+{"project":"Laboratorio","grants":[
+  {"token_sha256":"<64 caracteres hexadecimales>", "producer":"routes",
+   "repository":"sample/web", "type":"route", "digest":"<huella de la petición completa>"}
+]}
+```
+
+Solo una entrada por credencial y ámbito exacto. Retirar la entrada para revocar envíos futuros y recuperaciones de recibos. La autorización se comprueba dentro de la transacción, también al repetir. Si cambia el permiso, para recuperar el mismo recibo el operador debe volver a autorizar la huella exacta. Una rotación no borra material ya recibido. El acceso de lectura sigue siendo para el proyecto completo por credenciales de sesión, que rotan al reiniciar. Este piloto presupone que solo el operador de confianza controla el directorio, servidor y procesos locales. No hay separación entre procesos que comparten ese acceso al disco. No conceder acceso al directorio del servicio a productores externos.
+
+### Resultado, consulta y retorno
+
+- El resultado contiene `receipt` con `id`, `request_id`, `version`, `repository`, `producer`, `type`, `source_revision`, `received_at`, `generation` nueva y `count`. El campo exterior `replayed` distingue recuperación. Tras un corte repetir exactamente la petición y la intención. Una generación superada, intención cambiada o colisión de titular devuelve 409. Un fallo de autorización devuelve 401 o 403. Un lote inválido devuelve 400 sin efecto parcial.
+- Las claves que siguen presentes conservan identidad y reciben una revisión de contenido con actor técnico. Las ausentes se retiran y un alta posterior recibe un UUID nuevo. Las fichas gestionadas indican `reading` con el UUID de lectura. El estado interno `confirmed` denota visibilidad de esa evidencia técnica, sin decisión humana simulada ni autoridad normativa. Solo otra lectura autorizada puede cambiarlas o retirarlas. Las propuestas humanas mantienen su recorrido y las claves de otro titular quedan protegidas.
+- `GET /v2/readings` devuelve `readings`, la última lectura por conjunto, incluso vacío. Cada registro incluye los campos del recibo salvo `request_id` y `version`, con `integrated` indicando la última revisión integrada conocida o null. El inspector de revisión recibe la misma lista en `pending` si hay lecturas. Una comparación desigual no permite inferir el orden de Git.
+- Registrar una integración acreditada mediante `POST /v2/integrations` con permiso de revisión y los campos `version`, `request_id`, `repository`, `source_revision`, `source` y `generation` de partida independiente por repositorio (0 al inicio). Devuelve repositorio, revisión y generación nueva. Guardar el recibo para la siguiente operación. Una integración no modifica lecturas.
+- Respaldar la base con el servicio detenido antes de abrirla con el nuevo escritor. Tras la primera lectura, incluso vacía, un servidor anterior desconoce las marcas y no puede escribir transiciones v2. Puede seguir leyendo las fichas visibles sin distinguir esta procedencia. Reanudar con la versión compatible para operar. No se evalúan permisos por recurso, integración automática con Git ni referencias simbólicas.
