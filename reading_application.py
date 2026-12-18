@@ -1,14 +1,15 @@
 """The caller provides a consistent snapshot of keys and one atomic publication."""
 from typing import Protocol
 
-from batch_domain import Origin, Proposal, Rejection
+from batch_domain import Origin, Rejection
 from key_domain import Declaration, LogicalKey
-from reading_domain import Coverage, Replacement, Scope, replace
+from reading_domain import Coverage, Observation, Replacement, Scope, replace
 
 
 class Types(Protocol):
     def identity(self, kind: str) -> Declaration | None: ...
     def derived(self, kind: str) -> bool: ...
+    def profiles(self) -> dict: ...
     def validate(self, kind: str, values: dict) -> None: ...
 
 
@@ -25,15 +26,20 @@ def submit(coverage: Coverage, origin: Origin, items: list, catalog: Types, regi
     identity = catalog.identity(kind)
     coverage.check(identity, catalog.derived(kind), len(items))
     prepared = []
+    profiles = None
     for pos, item in enumerate(items, 1):
-        if (not isinstance(item, dict) or set(item) != {"type", "title", "source", "values"}
+        if (not isinstance(item, dict) or set(item) - {"references"} != {"type", "title", "source", "values"}
                 or item["type"] != kind):
             raise Rejection("invalid_item", pos)
-        value = Proposal.prepare(identity, origin, item, pos)
+        value = Observation.prepare(identity, origin, item, pos)
         try:
             catalog.validate(kind, value.values)
         except ValueError:
             raise Rejection("invalid_values", pos) from None
+        if "references" in item:
+            if profiles is None:
+                profiles = catalog.profiles()
+            value = value.citing(item["references"], profiles, pos)
         prepared.append(value)
     generation, owners = register.previous(coverage.scope)
     occupants = tuple(register.occupant(item.key) for item in prepared)

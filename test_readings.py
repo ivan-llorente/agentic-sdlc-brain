@@ -44,7 +44,7 @@ class ReadingRules(unittest.TestCase):
             for node in ast.walk(ast.parse(code)):
                 self.assertNotIsInstance(node, ast.Import)
                 if isinstance(node, ast.ImportFrom):
-                    self.assertIn(node.module, {"dataclasses", "typing", "key_domain", "batch_domain", "reading_domain"})
+                    self.assertIn(node.module, {"dataclasses", "typing", "key_domain", "batch_domain", "reading_domain", "reference_domain"})
         for value in (True, 1.0, -1, 2**53):
             with self.assertRaises(Rejection):
                 advance(value, 1)

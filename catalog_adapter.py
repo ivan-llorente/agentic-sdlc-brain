@@ -16,10 +16,13 @@ def profile(entry):
         raise ValueError("references")
     parsed = []
     for ref in refs:
-        exact(ref, "field targets cardinality by")
+        exact(ref, "field targets cardinality by" + (" within" if "within" in ref else ""))
+        if "within" in ref and (not isinstance(ref["within"], list) or not ref["within"]):
+            raise ValueError("within")
         if not isinstance(ref["targets"], list):
             raise ValueError("targets")
-        parsed.append(Reference(ref["field"], tuple(ref["targets"]), ref["cardinality"], ref["by"]))
+        parsed.append(Reference(ref["field"], tuple(ref["targets"]), ref["cardinality"], ref["by"],
+                                tuple(ref.get("within", []))))
     properties = frozenset(p["id"] for p in entry["properties"])
     required_text = frozenset(p["id"] for p in entry["properties"] if p["required"] and p["primitive"] == "string")
     return TypeProfile(declaration(entry), entry.get("origin"), entry.get("names"), tuple(parsed),

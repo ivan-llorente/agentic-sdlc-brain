@@ -1,8 +1,18 @@
 """One independently attested reading of a bounded set. No source control or clock."""
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from batch_domain import Base, Batch, Origin, Proposal, Rejection, safe
 from key_domain import Declaration
+from reference_domain import declare
+
+
+@dataclass(frozen=True)
+class Observation(Proposal):
+    references: dict = field(default_factory=dict)
+
+    def citing(self, raw, profiles, position):
+        declare(self.key.kind, self.values, raw, profiles, position)
+        return Observation(self.title, self.source, self.values, self.key, self.base, raw)
 
 
 class ReadingConflict(Exception):
@@ -49,10 +59,10 @@ class Replacement:
     scope: Scope
     generation: int
     retire: tuple[Base, ...]
-    keep: tuple[tuple[Proposal, Base | None], ...]
+    keep: tuple[tuple[Observation, Base | None], ...]
 
 
-def replace(coverage: Coverage, origin: Origin, items: tuple[Proposal, ...],
+def replace(coverage: Coverage, origin: Origin, items: tuple[Observation, ...],
             previous: int, owners: dict[str, int], occupants: tuple[str | None, ...]) -> Replacement:
     if items:
         Batch(origin, items)  # checks the common scope and duplicate keys

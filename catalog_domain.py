@@ -15,12 +15,20 @@ class Reference:
     targets: tuple[str, ...]
     cardinality: str
     by: str
+    within: tuple[str, ...] = ()
 
     def __post_init__(self):
         if not isinstance(self.field, str) or not IDENTIFIER.fullmatch(self.field):
             raise ValueError("reference field")
-        if self.cardinality not in ("one", "many") or self.by not in ("key", "name"):
+        if self.cardinality not in ("one", "many") or self.by not in ("key", "name", "revision", "work"):
             raise ValueError("reference shape")
+        if (any(not isinstance(k, str) or not IDENTIFIER.fullmatch(k) for k in self.within)
+                or len(set(self.within)) != len(self.within)):
+            raise ValueError("invalid scope fields")
+        if self.by == "work":
+            if self.targets or self.within:
+                raise ValueError("external work inherits scope")
+            return
         if (not 1 <= len(self.targets) <= 128
                 or any(not isinstance(t, str) or not IDENTIFIER.fullmatch(t) for t in self.targets)
                 or len(set(self.targets)) != len(self.targets)):
@@ -52,6 +60,10 @@ class TypeProfile:
                 destination = publication.get(target)
                 if not destination or not destination.identity:
                     raise ValueError("unknown or unaddressable target type")
+                if any(k not in self.required_text or k not in destination.required_text or
+                       k in (self.identity.repository_field, destination.identity.repository_field)
+                       for k in ref.within):
+                    raise ValueError("context requires matching mandatory text fields")
                 if ref.by == "name" and not destination.names:
                     raise ValueError("target has no naming field")
                 if self.identity.scope == "organization" and destination.identity.scope == "repository":

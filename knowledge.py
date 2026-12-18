@@ -11,6 +11,8 @@ import catalog_adapter
 import batch_adapter
 import revision_adapter
 import reading_adapter
+import reference_application
+import reference_adapter
 import withdrawal_adapter
 from identity_domain import TimeCut
 from memory import Conflict, TRANSITIONS, now
@@ -74,7 +76,7 @@ def catalog(db, version=None):
     return dict(version=row["version"], source=row["source"], created=row["created"],
                 capabilities={"primitives": list(PRIMITIVES), "rules": False, "locations": True, "declared_keys": True,
                               "type_profiles": True, "batches": True, "content_review": True,
-                              "withdrawal_review": True, "derived_readings": True},
+                              "withdrawal_review": True, "derived_readings": True, "reading_references": True},
                 **json.loads(row["document"]))
 
 
@@ -181,7 +183,8 @@ class Knowledge:
     def __init__(self, memory):
         self.memory = memory
         with closing(memory.connect()) as db, db:
-            db.executescript(DDL + locations.DDL + key_adapter.DDL + batch_adapter.DDL + withdrawal_adapter.DDL + reading_adapter.DDL)
+            db.executescript(DDL + locations.DDL + key_adapter.DDL + batch_adapter.DDL + withdrawal_adapter.DDL + reading_adapter.DDL
+                             + reference_adapter.DDL)
             revision_adapter.install(db)
             if not db.execute("SELECT 1 FROM catalog").fetchone():
                 publish(db, 1, INITIAL, "v1")
@@ -203,6 +206,11 @@ class Knowledge:
                 if version is not None and not 1 <= version <= 2**53 - 1:
                     raise ValueError("version")
                 return catalog(db, version)
+            if path == "references" and set(params) == {"id"}:
+                result = reference_application.read(params["id"], reference_adapter.SQLiteReferences(db))
+                if result is None:
+                    raise Missing()
+                return result
             if path == "readings" and not params:
                 return dict(readings=reading_adapter.latest(db))
             if path == "items" and not params:
@@ -282,6 +290,7 @@ class Knowledge:
             db.execute("BEGIN IMMEDIATE")
             key_adapter.enable_writer(db)
             db.create_function("supports_readings", 0, lambda: 1)
+            db.create_function("supports_references", 0, lambda: 1)
             if snapshot:
                 grant = reading_adapter.authorize(self.memory, producer_token, data)
                 actor = "producer/" + grant[0].producer

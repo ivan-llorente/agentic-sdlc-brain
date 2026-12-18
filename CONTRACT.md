@@ -162,7 +162,7 @@ Si el catálogo anuncia `capabilities.type_profiles`, el revisor puede publicar 
 
 - **Origen declarado.** `derived` procede de una derivación, `reported` de una aportación, `accepted` identifica una clase de conocimiento aceptado y `norm` material normativo. Estas etiquetas requieren identidad y son descriptivas. No autorizan sustituciones, confirman fichas ni activan normas. Sin `origin` el origen queda sin declarar. Conservar esa ausencia al actualizar.
 - **Identidad.** En `identity`, `many` es el valor predeterminado y exige campos de clave. Solo `one` admite y exige `fields: []`. En este caso el tipo y el ámbito bastan para identificar una única ficha activa. Las propuestas compiten al confirmar. Enviar a `POST /v2/get` el cuerpo `{"type":"inventory","repository":"acme/web","single":true}`. Para organización, omitir `repository`. La respuesta conserva el formato anterior con clave vacía para la ficha única, cardinalidad y origen si se declaró. Enviar `key: {}` o mezclar selectores es inválido.
-- **Referencias.** Hasta 32 campos opcionales por tipo, con identificador propio distinto de las propiedades. El campo apunta desde el tipo que lo declara hacia uno de los tipos de `targets`, sin duplicados. Cada tipo destino debe tener identidad declarada en la publicación resultante. Se admiten ciclos. `one` expresa una cita y `many` una lista ordenada. `by: key` usa la identidad del destino. `by: name` exige que cada destino declare en `names` una propiedad de texto obligatoria distinta del identificador del repositorio. Un nombre puede ser ambiguo. Una referencia de organización a un repositorio carece de ámbito y se rechaza. Solo se valida la declaración. No enviar estas referencias como valores escalares. No se resuelven ni generan vínculos entre UUID.
+- **Referencias.** Hasta 32 campos opcionales por tipo, con identificador propio distinto de las propiedades. El campo apunta desde el tipo que lo declara hacia uno de los tipos de `targets`, sin duplicados. Cada tipo destino debe tener identidad declarada en la publicación resultante. Se admiten ciclos. `one` expresa una cita y `many` una lista ordenada. `by: key` usa la identidad del destino. `by: name` exige que cada destino declare en `names` una propiedad de texto obligatoria distinta del identificador del repositorio. Un nombre puede ser ambiguo. Una referencia de organización a un repositorio carece de ámbito y se rechaza. Las lecturas técnicas pueden aportar referencias en un atributo aparte. Las conexiones explícitas entre UUID conservan su propio contrato.
 - **Evolución.** Se admiten propiedades opcionales compatibles y referencias opcionales añadidas al final de la lista. El servidor conserva la representación inicial de la identidad aunque el editor explicite el valor predeterminado `many`. Solo explicitarlo es un cambio vacío (400). Conservar origen, identidad, criterio de nombre y campos de referencia ya publicados, incluidos sus destinos y su orden. Para cambiar significado hace falta una migración o un tipo nuevo. Consultar versiones anteriores con `GET /v2/catalog?version=N`. Las capacidades indican el soporte del servidor actual.
 
 Antes de publicar una declaración ampliada, guardar una copia privada con el servicio detenido. El formato protege frente a escrituras v2 de servidores que solo conocen las claves. Estos conservan la lectura de las fichas anteriores. Al retroceder, usar solo lectores compatibles y volver al servidor actualizado antes de escribir. No restaurar una copia sobre cambios posteriores.
@@ -279,4 +279,46 @@ Solo una entrada por credencial y ámbito exacto. Retirar la entrada para revoca
 - Las claves que siguen presentes conservan identidad y reciben una revisión de contenido con actor técnico. Las ausentes se retiran y un alta posterior recibe un UUID nuevo. Las fichas gestionadas indican `reading` con el UUID de lectura. El estado interno `confirmed` denota visibilidad de esa evidencia técnica, sin decisión humana simulada ni autoridad normativa. Solo otra lectura autorizada puede cambiarlas o retirarlas. Las propuestas humanas mantienen su recorrido y las claves de otro titular quedan protegidas.
 - `GET /v2/readings` devuelve `readings`, la última lectura por conjunto, incluso vacío. Cada registro incluye los campos del recibo salvo `request_id` y `version`, con `integrated` indicando la última revisión integrada conocida o null. El inspector de revisión recibe la misma lista en `pending` si hay lecturas. Una comparación desigual no permite inferir el orden de Git.
 - Registrar una integración acreditada mediante `POST /v2/integrations` con permiso de revisión y los campos `version`, `request_id`, `repository`, `source_revision`, `source` y `generation` de partida independiente por repositorio (0 al inicio). Devuelve repositorio, revisión y generación nueva. Guardar el recibo para la siguiente operación. Una integración no modifica lecturas.
-- Respaldar la base con el servicio detenido antes de abrirla con el nuevo escritor. Tras la primera lectura, incluso vacía, un servidor anterior desconoce las marcas y no puede escribir transiciones v2. Puede seguir leyendo las fichas visibles sin distinguir esta procedencia. Reanudar con la versión compatible para operar. No se evalúan permisos por recurso, integración automática con Git ni referencias simbólicas.
+- Respaldar la base con el servicio detenido antes de abrirla con el nuevo escritor. Tras la primera lectura, incluso vacía, un servidor anterior desconoce las marcas y no puede escribir transiciones v2. Puede seguir leyendo las fichas visibles sin distinguir esta procedencia. Reanudar con la versión compatible para operar. Quedan pendientes los permisos por recurso y la integración automática con Git.
+
+## Referencias de una lectura técnica
+
+Comprobar `capabilities.reading_references` en el catálogo actual. El productor autorizado puede añadir `references` a cada elemento de un envío completo por `POST /v2/batches` con `snapshot`. Aplican la misma huella, límites y comprobación humana de completitud. Ejemplo de elemento para el [catálogo de inventario](#origen-cardinalidad-y-referencias).
+
+```json
+{
+  "type": "inventory", "title": "Inventario", "source": "Informe de rutas",
+  "values": {"repo": "acme/web"},
+  "references": {"routes": [{"type": "route", "name": "/drafts"}]}
+}
+```
+
+El mapa de campos pertenece a una revisión concreta. Conservar su forma JSON y literales, incluido el orden de las listas y las repeticiones. Omitir campos en una lectura nueva los deja sin declarar para esa revisión. Una propuesta humana con este atributo se rechaza mientras el revisor carezca de una vista de cambios de referencias. Cada elemento admite hasta 128 punteros en total. Un valor, tipo, cardinalidad o ámbito inválido rechaza el envío entero, incluida la actualización de la marca. `invalid_reference` incluye la posición del elemento desde 1. La comprobación de patrones sensibles se aplica a nombres, claves y trabajo externo.
+
+### Selectores
+
+`one` admite un objeto y `many` una lista. Cada objeto identifica un único tipo entre los declarados en `targets`, excepto para trabajo externo. El ámbito se hereda del repositorio de origen para tipos de repositorio y es el proyecto actual para tipos de organización. No se puede indicar otro repositorio en el objeto.
+
+| Declaración de campo | Ejemplo de valor | Significado |
+|---|---|---|
+| `by: name` | `{"type":"route","name":"/drafts"}` | Coincidencia exacta de la propiedad `names` del destino. |
+| `by: key` | `{"type":"route","key":{"method":"GET","pattern":"/drafts"}}` | Clave completa y tipada. Para una ficha única por ámbito se usa `{"type":"inventory","single":true}`. |
+| `by: revision` | `{"type":"route","id":"e210b156-4458-4295-abe7-c7c64b243039","revision":2}` | Cita literal de UUID y revisión. Solo se muestra el destino si esa revisión exacta está vigente y visible. |
+| `by: work` | `{"system":"tracker","id":"W-7"}` | Referencia externa en el proyecto y repositorio de origen. Se declara con `targets: []`. Nunca crea una ficha ni consulta el proveedor. |
+
+Un campo de referencia entre fichas puede añadir `"within":["area"]` para restringir la resolución al mismo valor de `area` en ambas fichas. Declarar una lista no vacía de nombres distintos de propiedades de texto obligatorias comunes, excluyendo el campo de repositorio. Al publicar se valida el conjunto completo de tipos. La semántica y el orden de los campos ya publicados están protegidos. Usar otro identificador para cambiar su significado.
+
+### Consultar las referencias salientes
+
+`GET /v2/references?id=UUID` con credencial de proyecto devuelve `schema`, `project`, `origin` y `references`. El origen incluye UUID, revisión, tipo, título, versión del catálogo de la lectura, repositorio, fuente, lectura, productor, revisión de la fuente y momento de recepción. Una ficha técnica vigente sin referencias devuelve una lista vacía. Una ficha retirada, ajena al proyecto o sin lectura técnica devuelve 404. La credencial de productor no habilita esta lectura.
+
+Cada fila aparece en el orden de declaración de los campos, después por posición desde 1. Incluye `direction: out`, `field`, `position`, criterio `by`, literal, repositorio de destino o null y contexto heredado. Se resuelve al leer, en una sola transacción, con el catálogo del origen y las fichas visibles actuales.
+
+- `resolved` incluye `target` con UUID, revisión, fuente y fecha de la revisión visible.
+- `unresolved` indica que no se pudo acreditar un destino visible. La consulta puede repetirse tras una lectura posterior. La retirada vuelve a dejar pendiente una referencia. Una nueva ficha con la misma clave puede resolver la referencia simbólica. La cita de revisión conserva su literal y nunca cambia de destino.
+- `ambiguous` indica varias coincidencias visibles. Se omiten candidatos y recuentos.
+- `external` preserva la clave de trabajo fuera del catálogo.
+
+Los literales son datos autorizados del propio origen. No incluir contenido que su audiencia no deba leer. El piloto da acceso al proyecto completo hasta la rotación de credenciales. La autorización individual por recurso, el recorrido de referencias entrantes y su incorporación al análisis de impacto de retiradas siguen pendientes. El cálculo por nombre examina las fichas visibles del tipo en cada consulta. Medir su coste antes de usarlo con grandes volúmenes.
+
+Respaldar la base con el servicio detenido antes de actualizar. Tras la primera lectura con campos de referencia, el escritor anterior no puede añadir transiciones v2, lecturas ni publicaciones de catálogo. Los clientes anteriores conservan la lectura de fichas y claves, sin mostrar los punteros. Usar el servicio actualizado para escribir y consultar referencias.

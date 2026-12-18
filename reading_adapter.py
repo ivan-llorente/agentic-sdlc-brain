@@ -7,6 +7,7 @@ import secrets
 from uuid import uuid4
 
 import reading_application
+import reference_adapter
 from batch_domain import Origin, Rejection, safe
 from batch_adapter import PublishedTypes
 from key_adapter import SQLiteKeyIndex
@@ -155,6 +156,7 @@ class SQLiteRegister:
                 self.keys.claim(item.key, subject)
             self.transition(subject, revision, "confirmed")
             self.db.execute("INSERT INTO reading_member VALUES(?,?,?)", (identifier, subject, revision))
+            reference_adapter.record(self.db, subject, revision, item.references)
         return dict(id=identifier, request_id=self.request_id, version=self.version,
                     producer=origin.producer, repository=origin.repository, type=kind,
                     source_revision=origin.source_revision, received_at=self.received,

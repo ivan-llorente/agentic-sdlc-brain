@@ -3,6 +3,7 @@ import json
 from uuid import uuid4
 
 import batch_application
+from catalog_adapter import profile
 import revision_adapter
 import withdrawal_adapter
 from batch_domain import Origin, Rejection, Withdrawal, safe
@@ -32,6 +33,9 @@ CREATE TABLE IF NOT EXISTS submission_item(
 class PublishedTypes:
     def __init__(self, concepts):
         self.concepts = index(concepts)
+
+    def profiles(self):
+        return {name: profile(entry) for name, entry in self.concepts.items()}
 
     def identity(self, kind):
         entry = self.concepts.get(kind)
