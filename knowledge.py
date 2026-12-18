@@ -5,6 +5,8 @@ import re
 from contextlib import closing
 from uuid import uuid4
 
+import around_adapter
+import around_application
 import locations
 import key_adapter
 import catalog_adapter
@@ -76,7 +78,8 @@ def catalog(db, version=None):
     return dict(version=row["version"], source=row["source"], created=row["created"],
                 capabilities={"primitives": list(PRIMITIVES), "rules": False, "locations": True, "declared_keys": True,
                               "type_profiles": True, "batches": True, "content_review": True,
-                              "withdrawal_review": True, "derived_readings": True, "reading_references": True},
+                              "withdrawal_review": True, "derived_readings": True, "reading_references": True,
+                              "around": True},
                 **json.loads(row["document"]))
 
 
@@ -206,6 +209,13 @@ class Knowledge:
                 if version is not None and not 1 <= version <= 2**53 - 1:
                     raise ValueError("version")
                 return catalog(db, version)
+            if path == "around":
+                current = catalog(db)
+                view = around_adapter.SQLiteImpact(db, current, links)
+                result = around_application.read(around_adapter.parse(params), view, current)
+                if result is None:
+                    raise Missing()
+                return result
             if path == "references" and set(params) == {"id"}:
                 result = reference_application.read(params["id"], reference_adapter.SQLiteReferences(db))
                 if result is None:

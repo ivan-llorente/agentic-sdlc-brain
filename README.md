@@ -68,3 +68,5 @@ El [contrato de lotes](CONTRACT.md#lotes-de-propuestas) permite proponer varias 
 Si una práctica confirma que una ficha dejó de existir, puede [proponer su retirada por clave](CONTRACT.md#proponer-una-retirada-por-clave). La ficha permanece visible hasta la decisión humana. Ejecuta `python3 -B -m unittest test_withdrawals` para comprobar los límites de la retirada.
 
 Las [lecturas técnicas completas](CONTRACT.md#lecturas-técnicas-completas) requieren un permiso explícito por productor, repositorio, tipo y manifiesto revisado. En el portal de revisión aparecen junto con la última integración conocida. Una lectura vacía y un fallo de lectura tienen efectos distintos. Antes de probar el envío, consultar los límites de autorización local, el respaldo y la vuelta a la versión anterior.
+
+Para rastrear consumidores indirectos, [consultar impacto](CONTRACT.md#impacto-entre-fichas-visibles) por UUID en uno, dos o tres saltos. Una ficha única en la respuesta solo indica que no se alcanzó otra ficha con esa consulta. Comprobar también las referencias pendientes, ambiguas y de trabajo.

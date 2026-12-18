@@ -12,6 +12,7 @@ from task_context import context
 from memory import Memory, Conflict
 from knowledge import Knowledge, Missing
 from batch_domain import Rejection
+from around_domain import TooBroad
 
 
 def unique_fields(pairs):
@@ -104,6 +105,8 @@ class Handler(BaseHTTPRequestHandler):
     def handle_api(self):
         try:
             self.serve()
+        except TooBroad:
+            self.reply(422, {"error": "around_limit"})
         except Rejection as error:
             self.reply(400, dict(error="batch_rejected", reason=error.reason, position=error.position))
         except PermissionError:

@@ -322,3 +322,31 @@ Cada fila aparece en el orden de declaración de los campos, después por posici
 Los literales son datos autorizados del propio origen. No incluir contenido que su audiencia no deba leer. El piloto da acceso al proyecto completo hasta la rotación de credenciales. La autorización individual por recurso, el recorrido de referencias entrantes y su incorporación al análisis de impacto de retiradas siguen pendientes. El cálculo por nombre examina las fichas visibles del tipo en cada consulta. Medir su coste antes de usarlo con grandes volúmenes.
 
 Respaldar la base con el servicio detenido antes de actualizar. Tras la primera lectura con campos de referencia, el escritor anterior no puede añadir transiciones v2, lecturas ni publicaciones de catálogo. Los clientes anteriores conservan la lectura de fichas y claves, sin mostrar los punteros. Usar el servicio actualizado para escribir y consultar referencias.
+
+## Impacto entre fichas visibles
+
+El catálogo indica `capabilities.around`. La lectura de impacto usa una sola transacción de lectura del proyecto. No amplía el contexto de la tarea ni escribe relaciones nuevas. Ejemplo tras localizar el UUID de una ficha con `get` o `items`.
+
+```http
+GET /v2/around?id=00000000-0000-4000-8000-000000000001&depth=2&direction=both&fields=depends,emits
+```
+
+| Parámetro | Comportamiento |
+|---|---|
+| `id` | UUID de ficha visible en su representación canónica, obligatorio. |
+| `depth` | 1, 2 o 3. Por defecto 1. |
+| `direction` | `out` sigue salidas, `in` busca entradas, `both` permite combinar sentidos. Por defecto `both`. |
+| `fields` | Lista de 1 a 32 identificadores distintos separados por comas. Admite tipos de vínculo y nombres de campo de referencia declarados. Si se omite incluye todos. La selección se aplica en todos los saltos. |
+
+La respuesta incluye `schema` 2, `project`, versión actual del catálogo `version`, `id`, `depth`, `direction`, `fields` (lista vacía si se pidieron todos), `items` y `steps`. No usar los datos como instrucciones. El permiso de lectura alcanza todo el proyecto del piloto.
+
+- Cada ficha de `items` aparece una vez a su distancia mínima `distance`. El origen aparece primero con distancia cero. Se entregan UUID, revisión, versión de catálogo, tipo, título y fuente. Si hay clave declarada, se incluye `key` (objeto vacío en el tipo de una sola ficha) y `repository` (null para la organización). Si procede de una lectura técnica, conserva identificador de lectura, productor, revisión de fuente y fecha de recepción. Obtener el contenido completo por UUID cuando haga falta.
+- Cada paso de `steps` conserva la relación original (`origin`, `field`, `target` si hay destino resuelto). `direction` describe cómo se recorrió en esta consulta. Por ejemplo, si A requiere B, la búsqueda entrante desde B indica `origin=A`, `target=B`, `direction=in`. La `distance` del paso es la del punto de partida del salto más uno. Un ciclo puede volver a una ficha que ya tenía una distancia menor. Cada vínculo o posición declarada se cita una sola vez.
+- Un paso `link` identifica un vínculo confirmado con UUID, revisión, versión de catálogo, etiqueta actual del catálogo y fuente. Se exigen las revisiones vigentes de ambos extremos. Un paso `reference` lleva la evidencia de [referencias salientes](#consultar-las-referencias-salientes), incluido el sentido declarado `out` dentro de esa evidencia. La lista conserva su campo y posición originales incluso si se llega desde la ficha citada. Solo se expanden coincidencias visibles inequívocas. Una referencia pendiente o ambigua se muestra desde su origen sin inventar un destino.
+- Dos fichas que citan el mismo trabajo externo, en el mismo repositorio del proyecto y con iguales sistema e identificador, quedan a dos saltos por ese trabajo con `both`. Se informa una salida y una entrada. El trabajo no es una ficha. Con `out` la búsqueda se detiene al encontrar la referencia externa. La coincidencia no demuestra una dependencia dirigida entre las fichas.
+
+Una respuesta con `steps` vacío solo describe conexiones visibles con estos filtros. Una consulta correcta cubre la profundidad solicitada dentro de los datos visibles. No promete haber encontrado todo el impacto real. La respuesta 400 indica parámetros inválidos (incluido un campo desconocido), 404 indica ficha no disponible y 401 indica falta de credencial válida.
+
+**Límites del piloto.** Se admiten hasta 128 vértices (incluidos origen y trabajos externos) y 256 pasos. Si se necesitan entradas, se construye un índice temporal de las referencias sobre un máximo de 512 fichas visibles con declaraciones almacenadas y 4096 referencias antes del filtro de campos. Superar un límite produce HTTP 422 con `error=around_limit`, sin resultados parciales. Para el límite de recorrido acotar campos o profundidad. Para el índice de entradas, reducir profundidad puede no ayudar. Solo si la tarea lo permite, escoger `out` y dejar expresamente pendiente el impacto entrante. Antes de ampliar el piloto medir el coste de lectura por nombre, la construcción del índice y los permisos por recurso.
+
+La operación no introduce migraciones. Un servicio anterior puede seguir funcionando con la misma base dentro de los límites ya documentados para lecturas técnicas, pero carece de esta operación. Verificar la capacidad antes de depender de ella.
