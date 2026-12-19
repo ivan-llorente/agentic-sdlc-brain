@@ -12,7 +12,7 @@ from batch_domain import Origin, Rejection, safe
 from batch_adapter import PublishedTypes
 from key_adapter import SQLiteKeyIndex
 from memory import Conflict
-from reading_domain import Coverage, ReadingConflict, Scope, advance
+from reading_domain import Coverage, Integration, ReadingConflict, Scope, advance
 from vocabulary import exact
 
 DDL = """
@@ -88,6 +88,26 @@ def integration(db, data, actor, received):
     return dict(repository=data["repository"], generation=generation, source_revision=data["source_revision"])
 
 
+def _integrated(db, repository):
+    row = db.execute("""SELECT generation,source_revision FROM integration_mark
+                        WHERE repository=? ORDER BY generation DESC LIMIT 1""", (repository,)).fetchone()
+    return Integration(*row) if row else None
+
+
+def sync_status(db, params):
+    """Both marks in the caller's read transaction, including repositories without readings."""
+    exact(params, "repository producer type")
+    scope = Scope(params["producer"], params["repository"], params["type"])
+    integration = _integrated(db, scope.repository)
+    row = db.execute("""SELECT id,source_revision,generation,size AS count,attestation AS snapshot_sha256
+                        FROM code_reading WHERE repository=? AND kind=? AND producer=?
+                        ORDER BY generation DESC LIMIT 1""",
+                     (scope.repository, scope.kind, scope.producer)).fetchone()
+    return dict(scope=params, reading=dict(row) if row else None,
+                integration=dict(source_revision=integration.revision, generation=integration.generation)
+                if integration else None)
+
+
 def latest(db):
     rows = db.execute("""SELECT r.id,r.repository,r.kind AS type,r.producer,r.generation,
                          r.source_revision,r.received_at,r.size AS count,
@@ -106,6 +126,9 @@ class SQLiteRegister:
         self.keys = SQLiteKeyIndex(db)
         self.actor, self.request_id = actor, request_id
         self.version, self.received, self.digest = version, received, digest
+
+    def integrated(self, repository):
+        return _integrated(self.db, repository)
 
     def previous(self, scope):
         row = self.db.execute("""SELECT id,generation,size FROM code_reading
@@ -166,13 +189,15 @@ class SQLiteRegister:
 def submit(db, data, actor, current, received, grant):
     exact(data, "version request_id producer repository source_revision items snapshot")
     spec = data["snapshot"]
-    exact(spec, "type complete generation count")
+    guarded = "integration_generation" in spec
+    exact(spec, "type complete generation count" + (" integration_generation" if guarded else ""))
     if not isinstance(data["items"], list):
         raise Rejection("invalid_envelope")
     scope, expected = grant
     origin = Origin(data["producer"], data["source_revision"], data["repository"], None, None)
     digest = verify(data, expected)
-    coverage = Coverage(scope, spec["generation"], spec["count"], spec["complete"])
+    integration = Integration(spec["integration_generation"], origin.source_revision) if guarded else None
+    coverage = Coverage(scope, spec["generation"], spec["count"], spec["complete"], integration)
     register = SQLiteRegister(db, actor, data["request_id"], current["version"], received, digest)
     try:
         return reading_application.submit(coverage, origin, data["items"], PublishedTypes(current["concepts"]), register)

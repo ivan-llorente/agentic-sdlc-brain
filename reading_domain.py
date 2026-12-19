@@ -40,11 +40,26 @@ class Scope:
 
 
 @dataclass(frozen=True)
+class Integration:
+    generation: int
+    revision: str
+
+    def __post_init__(self):
+        if type(self.generation) is not int or not 1 <= self.generation < 2**53:
+            raise Rejection("invalid_generation")
+
+    def require_current(self, current, revision):
+        if self != current or self.revision != revision:
+            raise ReadingConflict()
+
+
+@dataclass(frozen=True)
 class Coverage:
     scope: Scope
     expected: int
     count: int
     complete: bool
+    integration: Integration | None = None
 
     def check(self, identity: Declaration | None, derived: bool, size: int):
         if (not identity or identity.kind != self.scope.kind

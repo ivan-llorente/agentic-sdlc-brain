@@ -281,6 +281,18 @@ Solo una entrada por credencial y ámbito exacto. Retirar la entrada para revoca
 - Registrar una integración acreditada mediante `POST /v2/integrations` con permiso de revisión y los campos `version`, `request_id`, `repository`, `source_revision`, `source` y `generation` de partida independiente por repositorio (0 al inicio). Devuelve repositorio, revisión y generación nueva. Guardar el recibo para la siguiente operación. Una integración no modifica lecturas.
 - Respaldar la base con el servicio detenido antes de abrirla con el nuevo escritor. Tras la primera lectura, incluso vacía, un servidor anterior desconoce las marcas y no puede escribir transiciones v2. Puede seguir leyendo las fichas visibles sin distinguir esta procedencia. Reanudar con la versión compatible para operar. Quedan pendientes los permisos por recurso y la integración automática con Git.
 
+### Sincronización condicionada a la integración
+
+Con la credencial local de consulta o revisión, `GET /v2/sync?repository=org%2Fweb&producer=contracts&type=route` devuelve en una transacción de lectura los campos habituales `schema`, `project` y los siguientes.
+
+- `scope` repite las tres claves exactas de la consulta. La autorización local abarca el proyecto.
+- `integration` es la última marca del repositorio con `source_revision` y `generation`, o `null` si falta.
+- `reading` es la última lectura del conjunto con `source_revision`, `generation`, `id`, `count` y `snapshot_sha256` de la petición canónica aceptada, o `null` si falta. Cero fichas es una lectura. La huella permite cotejar el informe privado y no da acceso al recibo.
+
+El productor de principal incluye `snapshot.integration_generation` en la petición de `POST /v2/batches`. Es un entero positivo y forma parte de la autorización exacta. Para un envío nuevo el servicio exige que esa generación y `source_revision` coincidan con la última integración de ese repositorio dentro de la transacción de sustitución. Si falta o cambió la integración devuelve 409, incluso si nadie ha cambiado aún el inventario. Se sigue comprobando por separado la generación de lectura. Retirar o alterar el campo requiere otra autorización. La recuperación de un recibo autorizado de una operación ya aplicada sigue siendo histórica. Volver a consultar ambas marcas antes de interpretar el estado.
+
+Continúan permitidos los lotes independientes sin ese campo y con su propia autorización. No comparan la integración. Evitar autorizar ambos circuitos a la vez sobre el mismo conjunto. El servicio no accede a Git. La acreditación externa y la comprobación de principal corresponden al operador y al cliente. Sin migración de datos. Actualizar primero el servicio. Un servidor anterior no ofrece esta consulta y rechaza el campo adicional. No degradar el envío quitándolo.
+
 ## Referencias de una lectura técnica
 
 Comprobar `capabilities.reading_references` en el catálogo actual. El productor autorizado puede añadir `references` a cada elemento de un envío completo por `POST /v2/batches` con `snapshot`. Aplican la misma huella, límites y comprobación humana de completitud. Ejemplo de elemento para el [catálogo de inventario](#origen-cardinalidad-y-referencias).

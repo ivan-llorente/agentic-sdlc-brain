@@ -251,6 +251,8 @@ class Knowledge:
                 return result
             if path == "readings" and not params:
                 return dict(readings=reading_adapter.latest(db))
+            if path == "sync":
+                return reading_adapter.sync_status(db, params)
             if path == "items" and not params:
                 rows = db.execute("SELECT * FROM visible_item ORDER BY title,id")
                 return {"items": [obj for row in rows if (obj := locations.project(db, row))]}

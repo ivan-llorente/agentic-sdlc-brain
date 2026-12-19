@@ -17,7 +17,7 @@ from key_domain import Declaration
 from knowledge import Knowledge, Missing
 from memory import Conflict, Memory
 from reading_application import submit
-from reading_domain import Coverage, ReadingConflict, Scope, advance
+from reading_domain import Coverage, Integration, ReadingConflict, Scope, advance
 from test_keys import kind, uid
 
 
@@ -38,6 +38,17 @@ def scan(keys, generation=0, source="c1", producer="index", repository="org/web"
 
 
 class ReadingRules(unittest.TestCase):
+    def test_integration_must_match_both_the_mark_and_the_observation(self):
+        guard = Integration(2, "B")
+        guard.require_current(Integration(2, "B"), "B")
+        for current, revision in [(None, "B"), (Integration(1, "B"), "B"),
+                                  (Integration(2, "C"), "B"), (guard, "A")]:
+            with self.assertRaises(ReadingConflict):
+                guard.require_current(current, revision)
+        for value in (None, True, 0, 1.0, 2**53):
+            with self.assertRaises(Rejection):
+                Integration(value, "B")
+
     def test_domain_and_use_case_are_isolated(self):
         for file in ("reading_domain.py", "reading_application.py"):
             code = Path(__file__).with_name(file).read_text()
@@ -163,6 +174,44 @@ class Readings(unittest.TestCase):
         with self.assertRaises(Conflict):
             self.write(scan("AB", 1, "c1"))
         self.assertIsNone(self.get("B"))
+
+    def test_sync_guard_is_attested_and_checked_in_the_publication_transaction(self):
+        scope = dict(repository="org/web", producer="index", type="route")
+        def state(**changes):
+            return self.store.read("sync", scope | changes, False)
+
+        self.assertEqual(state(), dict(scope=scope, integration=None, reading=None))
+        body = scan("AB")
+        body["snapshot"]["integration_generation"] = 1
+        token = self.provision(body)
+        with self.assertRaises(Conflict):
+            self.write(body, token)
+        self.call("integrations", repository="org/web", generation=0, source_revision="c1", source="fixture")
+        first = state()
+        self.assertEqual(first["integration"], dict(generation=1, source_revision="c1"))
+        self.assertIsNone(first["reading"])
+        stripped = dict(body, snapshot=scan("AB")["snapshot"])
+        with self.assertRaises(PermissionError):
+            self.write(stripped, token)
+        # Another event wins, without publishing any reading.
+        self.call("integrations", repository="org/web", generation=1, source_revision="c2", source="fixture")
+        with self.assertRaises(Conflict):
+            self.write(body, token)
+        body["snapshot"]["integration_generation"] = 2
+        with self.assertRaises(Conflict):
+            self.write(body)
+        self.assertIsNone(state()["reading"])
+        body["source_revision"] = "c2"
+        token = self.provision(body)
+        receipt = self.write(body, token)["receipt"]
+        self.assertEqual(state()["reading"]["id"], receipt["id"])
+        self.assertIsNone(state(producer="other")["reading"])
+        self.assertIsNone(state(type="service")["reading"])
+        self.assertIsNone(state(repository="elsewhere")["integration"])
+        self.call("integrations", repository="org/web", generation=2, source_revision="c3", source="fixture")
+        self.assertTrue(self.write(body, token)["replayed"])
+        self.assertEqual(state()["integration"]["source_revision"], "c3")
+        self.assertEqual(state()["reading"]["source_revision"], "c2")
 
     def test_no_self_authority_or_receipt_after_revocation(self):
         body = scan("AB")
