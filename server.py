@@ -8,9 +8,22 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
+from task_context import context
 from memory import Memory, Conflict
+from knowledge import Knowledge, Missing
+from batch_domain import Rejection
+from around_domain import TooBroad
+
+
+def unique_fields(pairs):
+    result = dict(pairs)
+    if len(result) != len(pairs):
+        raise ValueError("duplicate key")
+    return result
+
 
 ASSETS = {"/": ("index.html", "text/html"), "/app.js": ("app.js", "text/javascript"),
+          "/knowledge.js": ("knowledge.js", "text/javascript"),
           "/app.css": ("app.css", "text/css")}
 
 
@@ -43,16 +56,48 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(200, (self.server.ui / filename).read_bytes(), mime)
         auth = self.headers.get("Authorization", "").encode("latin1")
         reviewer = secrets.compare_digest(auth, b"Bearer " + self.server.reviewer.encode())
+        producer_token = None
         if not reviewer and not secrets.compare_digest(auth, b"Bearer " + self.server.client.encode()):
-            return self.reply(401, {"error": "authorization"})
+            if path.path != "/v2/batches" or get or not auth.startswith(b"Bearer "):
+                return self.reply(401, {"error": "authorization"})
+            producer_token = auth[7:].decode("ascii")
         memory = self.server.memory
         if not get:
             length = int(self.headers.get("Content-Length", "0"))
             if not 0 < length <= 65536 or self.headers.get_content_type() != "application/json":
                 return self.reply(400, {"error": "body"})
-            payload = json.loads(self.rfile.read(length).decode())
+            payload = json.loads(self.rfile.read(length).decode(), object_pairs_hook=unique_fields)
             if not isinstance(payload, dict):
                 raise ValueError()
+        if path.path.startswith("/v2/"):
+            operation = path.path[4:]
+            store = self.server.knowledge
+            if get:
+                params = parse_qs(path.query, strict_parsing=True, keep_blank_values=True)
+                if any(len(values) != 1 for values in params.values()):
+                    raise ValueError("duplicate parameter")
+                result = store.read(operation, {k: v[0] for k, v in params.items()}, reviewer)
+            elif operation in ("drafts", "drafts/get", "drafts/list", "drafts/review") and not path.query:
+                # Inspect the decoded documents too, including JSON-escaped token characters.
+                if operation in ("drafts", "drafts/review"):
+                    material = [payload]
+                    if operation == "drafts":
+                        material.extend(json.loads(payload[name]) for name in ("document", "profile"))
+                    decoded = json.dumps(material)
+                    if any(token in decoded for token in (self.server.client, self.server.reviewer)):
+                        raise ValueError("private credential")
+                result = store.drafts(operation, payload, reviewer)
+            elif operation == "find" and not path.query:
+                result = store.find(payload)
+            elif operation == "get" and not path.query:
+                result = store.get(payload)
+            elif operation == "context" and not path.query:
+                result = context(memory, payload, self.headers.get("X-Context-Snapshot"))
+            elif not path.query:
+                result = store.write(operation, payload, reviewer, producer_token=producer_token)
+            else:
+                raise ValueError("query")
+            return self.reply(200, {"schema": 2, "project": memory.project, **result})
         if path.path == "/v1/decisions":
             if get:
                 query = parse_qs(path.query)
@@ -72,6 +117,14 @@ class Handler(BaseHTTPRequestHandler):
     def handle_api(self):
         try:
             self.serve()
+        except TooBroad:
+            self.reply(422, {"error": "around_limit"})
+        except Rejection as error:
+            self.reply(400, dict(error="batch_rejected", reason=error.reason, position=error.position))
+        except PermissionError:
+            self.reply(403, {"error": "reviewer"})
+        except Missing:
+            self.reply(404, {"error": "not found"})
         except Conflict:
             self.reply(409, {"error": "stale or invalid transition"})
         except (ValueError, KeyError, TypeError, RecursionError):
@@ -89,21 +142,26 @@ def main():
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--ui", type=Path, default=Path(__file__).resolve().parents[1] / "agentic-sdlc-ui")
     args = parser.parse_args()
+    serve_local(args.project, args.data, args.port, args.ui)
+
+
+def serve_local(project, data, port, ui):
     os.umask(0o077)
-    args.data.mkdir(parents=True, exist_ok=True, mode=0o700)
-    if args.data.stat().st_mode & 0o077:
-        parser.error("Use a private directory with mode 0700")
+    data.mkdir(parents=True, exist_ok=True, mode=0o700)
+    if data.stat().st_mode & 0o077:
+        raise SystemExit("Use a private directory with mode 0700")
     for filename, _ in ASSETS.values():
-        if not (args.ui / filename).is_file():
-            parser.error("Missing UI files, check --ui")
-    memory = Memory(args.data / "memory.sqlite3", args.project)
-    with ThreadingHTTPServer(("127.0.0.1", args.port), Handler) as http:
-        http.memory, http.ui = memory, args.ui
+        if filename != "knowledge.js" and not (ui / filename).is_file():
+            raise SystemExit("Missing UI files, check --ui")
+    memory = Memory(data / "memory.sqlite3", project)
+    with ThreadingHTTPServer(("127.0.0.1", port), Handler) as http:
+        http.memory, http.ui = memory, ui
+        http.knowledge = Knowledge(memory)
         http.client, http.reviewer = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
-        config = {"project": args.project, "token": http.client, "port": http.server_port}
-        temp = args.data / (secrets.token_hex(8) + ".tmp")
+        config = {"project": project, "token": http.client, "port": http.server_port}
+        temp = data / (secrets.token_hex(8) + ".tmp")
         temp.write_text(json.dumps(config), encoding="utf-8")
-        temp.replace(args.data / "client.json")
+        temp.replace(data / "client.json")
         print(f"http://127.0.0.1:{http.server_port}/#{http.reviewer}", flush=True)
         try:
             http.serve_forever()
