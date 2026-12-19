@@ -6,6 +6,8 @@ from contextlib import closing
 from uuid import uuid4
 
 import find_adapter
+import draft_adapter
+from draft_domain import DraftConflict
 import find_application
 import around_adapter
 import around_application
@@ -189,10 +191,26 @@ class Knowledge:
         self.memory = memory
         with closing(memory.connect()) as db, db:
             db.executescript(DDL + locations.DDL + key_adapter.DDL + batch_adapter.DDL + withdrawal_adapter.DDL + reading_adapter.DDL
-                             + reference_adapter.DDL)
+                             + reference_adapter.DDL + draft_adapter.DDL)
             revision_adapter.install(db)
             if not db.execute("SELECT 1 FROM catalog").fetchone():
                 publish(db, 1, INITIAL, "v1")
+
+    def drafts(self, operation, data, reviewer):
+        if operation != "drafts" and not reviewer:
+            raise PermissionError()
+        if data["project"] != self.memory.project:
+            raise Missing()
+        with closing(self.memory.connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE" if operation in ("drafts", "drafts/review") else "BEGIN")
+            store = draft_adapter.SQLiteDrafts(db, self.memory.project, now())
+            try:
+                result = draft_adapter.handle(store, operation, data)
+            except DraftConflict:
+                raise Conflict() from None
+            if result is None:
+                raise Missing()
+            return result
 
     def find(self, data):
         with closing(self.memory.connect()) as db, db:

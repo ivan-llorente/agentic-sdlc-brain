@@ -77,6 +77,16 @@ class Handler(BaseHTTPRequestHandler):
                 if any(len(values) != 1 for values in params.values()):
                     raise ValueError("duplicate parameter")
                 result = store.read(operation, {k: v[0] for k, v in params.items()}, reviewer)
+            elif operation in ("drafts", "drafts/get", "drafts/list", "drafts/review") and not path.query:
+                # Inspect the decoded documents too, including JSON-escaped token characters.
+                if operation in ("drafts", "drafts/review"):
+                    material = [payload]
+                    if operation == "drafts":
+                        material.extend(json.loads(payload[name]) for name in ("document", "profile"))
+                    decoded = json.dumps(material)
+                    if any(token in decoded for token in (self.server.client, self.server.reviewer)):
+                        raise ValueError("private credential")
+                result = store.drafts(operation, payload, reviewer)
             elif operation == "find" and not path.query:
                 result = store.find(payload)
             elif operation == "get" and not path.query:
