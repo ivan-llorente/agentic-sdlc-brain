@@ -60,12 +60,21 @@ def context(memory, data, expected=None):
     subjects = data["subjects"]
     if not isinstance(subjects, list) or not 1 <= len(subjects) <= 16:
         raise ValueError("subjects")
+
+    def resolve_all(db, current):
+        concepts = index(current["concepts"])
+        return [resolve(db, s, concepts, cut.get("valid_at"), cut.get("known_at")) for s in subjects]
+
+    return snapshot(memory, subjects, expected, resolve_all, **cut)
+
+
+def snapshot(memory, subjects, expected, resolve_all, **cut):
+    """Fingerprint only the view resolved for this caller, in one transaction."""
     with closing(memory.connect()) as db, db:
         initial = db.execute("PRAGMA data_version").fetchone()[0]
         db.execute("BEGIN")
         current = catalog(db)
-        concepts = index(current["concepts"])
-        results = [resolve(db, s, concepts, cut.get("valid_at"), cut.get("known_at")) for s in subjects]
+        results = resolve_all(db, current)
         packet = dict(version=current["version"], results=results, depth=1, **cut)
         raw = json.dumps([memory.project, subjects, packet], sort_keys=True, ensure_ascii=False)
         stamp = hashlib.sha256(raw.encode()).hexdigest()

@@ -14,7 +14,7 @@ Respuesta correcta HTTP 200 con `schema: 2`, `project` y los campos indicados. L
 | POST /v2/batches | Ambos. Propone un lote íntegro de altas y devuelve su recibo. |
 | POST /v2/links | Ambos. Propone un vínculo con `type`, `origin`, `target` y `source`. Cada extremo es un objeto con `id` y `revision` confirmados. |
 | POST /v2/get | Ambos. Lee por clave o por selector explícito de ficha única. |
-| POST /v2/context | Ambos. Lectura desde objetos de la tarea en dos pasos. |
+| POST /v2/context | Ambos. Lectura desde objetos de la tarea en dos pasos. Admite también un [acceso limitado opcional](#acceso-limitado-a-una-tarea). |
 | POST /v2/moves | Ambos. Propone un cambio de ubicación para una única ficha visible. |
 | GET /v2/locations?id=UUID | Ambos. Devuelve `id` y la secuencia confirmada `locations` de la ficha visible. |
 | GET /v2/pending | Revisor. Devuelve las propuestas visibles de fichas y vínculos en `items` y los traslados en `moves`. |
@@ -35,6 +35,32 @@ Para cada selector usar solo `id`, o `type` con `title`, propiedades en `values`
 3. En éxito, `version` del catálogo, `depth` 1 y `results` en orden. Cada resultado indica `status`. En `linked` o `no_visible_links` incluye la ficha y los vínculos como en items. En `ambiguous` incluye candidatos visibles sin cuerpo ni conexiones. En `unresolved` solo el estado. Ninguno certifica cobertura completa. Revalidar si se aplaza el uso. Una retirada posterior al último control no borra lo entregado.
 
 La consulta hace dos lecturas del entorno visible. Para atributos inspecciona el conjunto del tipo. Evaluar coste, volumen y permisos antes de ampliar el piloto.
+
+### Acceso limitado a una tarea
+
+Solo la persona que controla el proceso local puede habilitar este acceso. Está desactivado al arrancar desde la terminal. Un anfitrión de confianza puede usar el argumento opcional `configure_context` de `server.serve_local`. El anfitrión elige la ficha de partida, los vínculos y las fichas del otro extremo que ha revisado. Cada referencia es un diccionario con solo `id` (UUID) y `revision` (entero). El permiso cubre el contenido completo de cada revisión, incluidos sus valores, fuente y metadatos de lectura. Revisar también los literales que puedan mencionar otros recursos.
+
+```python
+from server import serve_local
+
+selector = {"type": "operation", "values": {"repo": "org/shop", "method": "GET", "path": "/basket"}}
+
+def configure(grants):
+    # operation, link y decision son referencias que el anfitrión ya ha verificado.
+    token = grants.issue(selector, operation, links=[link], neighbors=[decision])
+    # El anfitrión implementa la entrega privada y conserva la función de retirada.
+    register_reader(token, lambda: grants.revoke(token))
+
+serve_local("example", data_dir, port, ui_dir, configure_context=configure)
+```
+
+Entregar al receptor únicamente el nuevo Bearer y el selector. Proteger los ficheros del proceso, en particular `client.json`, y la URL de revisión. Cualquier titular de las credenciales ordinarias conserva sus permisos previos. El servidor guarda en memoria la concesión y una huella del secreto. No hay emisión por HTTP, renovación automática ni comprobación de identidad o rol. Al reiniciar se pierden las concesiones.
+
+El receptor usa los dos pasos anteriores con `{"subjects": [selector]}` y la ruta exacta `POST /v2/context`. Se exige un único selector de tipo y valores no vacíos, con igualdad de campos, valores y tipos. Sin títulos, consultas por UUID, fechas ni parámetros. Otra operación de la API, una concesión retirada o un selector distinto devuelven 401. El receptor no necesita ni puede leer el catálogo con esta credencial.
+
+En cada paso se comprueban proyecto, concesión y revisiones confirmadas. La huella incluye la versión vigente del catálogo y solo el resultado autorizado. Una raíz ausente, desactualizada o que ya no coincide da `unresolved`. Solo se entrega un vínculo si también se permiten y siguen vigentes las dos revisiones que conecta. Las fichas con ubicación separada o traslado pendiente quedan fuera. Sin vínculos admisibles se devuelve `no_visible_links`. Otra ficha que coincida con el selector queda fuera de la búsqueda. Un cambio en el resultado entre pasos invalida la huella con 409.
+
+Para reducir el acceso, revocar la credencial y emitir otra. El servidor vuelve a comprobar la concesión justo antes de iniciar la respuesta de éxito. Una retirada posterior a esa comprobación puede coincidir con una entrega en curso. No se recuperan copias ya entregadas. Este ensayo local no protege frente al acceso directo al proceso o al disco, ni garantiza aislamiento de tiempos de respuesta o de conflictos por escrituras concurrentes. El [ejemplo ejecutable](test_context_access.py) usa HTTP local y datos sintéticos.
 
 ## Ejemplo de publicación sobre el catálogo inicial
 
