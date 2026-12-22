@@ -27,7 +27,7 @@ class Read:
     reasons: tuple[str, ...]
 
 
-def plan(facts, requirements, offers):
+def needs(facts, requirements):
     """Union applicable needs. Neither order nor a partial match breaks ties."""
     signals = frozenset(facts)
     required = {}
@@ -38,6 +38,11 @@ def plan(facts, requirements, offers):
             required.setdefault(rule.need, set()).add(rule.reason)
     if not required:
         raise CoverageGap()
+    return required
+
+
+def plan(facts, requirements, offers):
+    required = needs(facts, requirements)
     catalog = {}
     for item in offers:
         if item.need in required:

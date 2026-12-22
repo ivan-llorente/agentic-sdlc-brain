@@ -456,3 +456,9 @@ Prueba local con `python3 -B -m unittest -v test_drafts test_references`. El cli
 ## Task planning in process
 
 A trusted practice supplies requirements and offers. The caller supplies task facts, never a catalog or access grant. Each rule requires all its signals. Applicable needs accumulate and one offer must cover each need. Resolve against an already authorized, current snapshot and use the same permission checks before and after delivery. A missing, ambiguous or incomplete match yields no partial packet. The excerpt port returns contiguous original text. The consumer binds citations to the verified revision. This library introduces no network endpoint and does not change existing context reads.
+
+## Practice-driven discovery (in process)
+
+The host supplies trusted practices and signals, and grants access to the scoped root, relationship revisions and neighbor revisions independently. The caller supplies a typed task subject, never a document title. Use discovery_adapter.restricted_discovery twice with the same inputs, passing the first snapshot as expected on the second call. A changed snapshot requires restarting. A denied grant must stop the read.
+
+Each practice has an id, requirements of the form [need, required signals, reason], and reads declaring need, root and type. For one typed edge also declare via and direction (in or out). An optional format distinguishes decision formats. A field selects a declared string on a fact. The private document adapter also supports an exact section. All active needs must resolve uniquely within the authorized view. The result cites each source, practice, catalog version and traversal. Ambiguity or absent coverage yields abstain without partial evidence. No unconfirmed content, implicit expansion, ranking by title, or new HTTP surface.
