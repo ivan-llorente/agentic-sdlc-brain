@@ -10,8 +10,10 @@ def require(condition):
 def routes(signals, practices):
     chosen = {}
     for practice in practices:
-        rules = [Requirement(key, frozenset(when), reason)
-                 for key, when, reason in practice["requirements"]]
+        rules = []
+        for key, when, reason in practice["requirements"]:
+            require(isinstance(when, list) and all(isinstance(s, str) and s for s in when))
+            rules.append(Requirement(key, frozenset(when), reason))
         active = [rule for rule in rules if rule.when <= signals]
         if not active:
             continue

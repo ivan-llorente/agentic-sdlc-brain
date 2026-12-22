@@ -77,6 +77,11 @@ class Discovery(unittest.TestCase):
         self.assertEqual(item["trace"]["relation"],"governs")
         self.assertEqual(item["trace"]["direction"],"in")
         self.assertEqual(item["trace"]["version"],2)
+        trace=item["trace"]
+        self.assertEqual((trace["root_source"],trace["root_revision"]),("contract",self.root["revision"]))
+        self.assertEqual((trace["relation_source"],trace["relation_revision"]),
+                         ("contract",self.links[0]["revision"]))
+        self.assertEqual((trace["catalog"],trace["practices"]),(2,["architecture"]))
 
     def test_new_practice_and_source_without_code_change(self):
         self.policy.append(practice("explains","operations","rationale"))
@@ -84,9 +89,19 @@ class Discovery(unittest.TestCase):
         self.add("New","explains")
         self.assertEqual([x["body"] for x in self.read()["evidence"]],["First","New"])
 
-    def test_ambiguity_and_missing_permission(self):
+    def test_ambiguity(self):
         self.add("Second")
         self.assertEqual(self.read(),{"status":"abstain"})
+
+    def test_out_of_scope_link_does_not_change_packet(self):
+        token=self.token
+        before=self.read()
+        self.assertEqual(before["status"],"verified")
+        self.add("Hidden")
+        self.token=token
+        self.assertEqual(self.read(),before)
+
+    def test_missing_neighbor_permission(self):
         self.token=self.grants.issue(self.subject,self.root,links=self.links)
         self.assertEqual(self.read(),{"status":"abstain"})
 
